@@ -1,3 +1,5 @@
+import { effectiveConditions } from "./precedence.ts";
+
 export type Formula =
   | boolean
   | string
@@ -9,6 +11,7 @@ export interface Rule {
   id: string;
   effect: "allow" | "confirm";
   when: Formula;
+  overrides?: string[];
 }
 
 export interface Policy {
@@ -54,10 +57,15 @@ function object(value: unknown, path: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function fields(value: unknown, required: string[], path: string) {
+function fields(
+  value: unknown,
+  required: string[],
+  path: string,
+  optional: string[] = [],
+) {
   const record = object(value, path);
   for (const key of Object.keys(record)) {
-    if (!required.includes(key)) {
+    if (!required.includes(key) && !optional.includes(key)) {
       throw new Error(`${path}: unknown field ${key}`);
     }
   }
@@ -101,15 +109,25 @@ function formula(raw: unknown, names: Set<string>, path: string): Formula {
 }
 
 function parseRule(raw: unknown, names: Set<string>, path: string): Rule {
-  const entry = fields(raw, ["id", "effect", "when"], path);
+  const entry = fields(raw, ["id", "effect", "when"], path, ["overrides"]);
   const id = name(entry.id, path + ".id");
   if (entry.effect !== "allow" && entry.effect !== "confirm") {
     throw new Error(`${path}.effect must be allow or confirm`);
+  }
+  if ("overrides" in entry && !Array.isArray(entry.overrides)) {
+    throw new Error(`${path}.overrides must be an array of rule IDs`);
   }
   return {
     id,
     effect: entry.effect,
     when: formula(entry.when, names, path + ".when"),
+    ...(Array.isArray(entry.overrides)
+      ? {
+        overrides: entry.overrides.map((target) =>
+          name(target, path + ".overrides")
+        ),
+      }
+      : {}),
   };
 }
 
@@ -124,10 +142,8 @@ export function parsePolicy(raw: unknown): Policy {
       return [key, value];
     },
   );
-  if (!Array.isArray(data.facts) || data.facts.length > 8) {
-    throw new Error(
-      "policy.facts must be an array of at most 8 varying fact names",
-    );
+  if (!Array.isArray(data.facts)) {
+    throw new Error("policy.facts must be an array of varying fact names");
   }
   const names = new Set(fixedEntries.map(([key]) => key));
   const facts = data.facts.map((value) => {
@@ -146,36 +162,107 @@ export function parsePolicy(raw: unknown): Policy {
     ids.add(rule.id);
     return rule;
   });
+  effectiveConditions(rules);
   return { fixed: Object.fromEntries(fixedEntries), facts, rules };
 }
 
-function holds(expression: Formula, facts: Record<string, boolean>): boolean {
+export function holds(
+  expression: Formula,
+  facts: Record<string, boolean>,
+  cache: Map<Formula, boolean> = new Map(),
+): boolean {
   if (typeof expression === "boolean") return expression;
   if (typeof expression === "string") return facts[expression];
+  const previous = cache.get(expression);
+  if (previous !== undefined) return previous;
+  let result: boolean;
   if ("all" in expression) {
-    return expression.all.every((term) => holds(term, facts));
+    result = expression.all.every((term) => holds(term, facts, cache));
+  } else if ("any" in expression) {
+    result = expression.any.some((term) => holds(term, facts, cache));
+  } else {
+    result = !holds(expression.not, facts, cache);
   }
-  if ("any" in expression) {
-    return expression.any.some((term) => holds(term, facts));
+  cache.set(expression, result);
+  return result;
+}
+
+function evaluateWorld(
+  policy: Policy,
+  facts: Record<string, boolean>,
+  guards: Map<string, Formula>,
+): Witness {
+  const cache = new Map<Formula, boolean>();
+  const matching = policy.rules.filter((rule) =>
+    holds(rule.when, facts, cache)
+  );
+  const active = matching.filter((rule) => {
+    const guard = guards.get(rule.id)!;
+    return guard === rule.when || holds(guard, facts, cache);
+  });
+  const confirms = active.filter((rule) => rule.effect === "confirm");
+  const decisive = confirms.length ? confirms : active;
+  return {
+    verdict: active.length && !confirms.length ? "allow" : "ask",
+    facts,
+    matching_rules: matching.map((rule) => rule.id).sort(),
+    decisive_rules: decisive.map((rule) => rule.id).sort(),
+  };
+}
+
+/** Validate observations and retain only known varying facts. */
+export function knownFacts(
+  policy: Policy,
+  evidence: unknown,
+): Record<string, boolean> {
+  const varying = new Set(policy.facts);
+  const entries: [string, boolean][] = [];
+  for (const [key, value] of Object.entries(object(evidence, "query facts"))) {
+    if (value !== null && typeof value !== "boolean") {
+      throw new Error(`fact ${key} must be true, false, or null`);
+    }
+    if (Object.hasOwn(policy.fixed, key)) {
+      if (value !== null && value !== policy.fixed[key]) {
+        throw new Error(`query contradicts fixed fact ${key}`);
+      }
+    } else if (!varying.has(key)) {
+      throw new Error(`unknown query fact ${key}`);
+    } else if (value !== null) {
+      entries.push([key, value]);
+    }
   }
-  return !holds(expression.not, facts);
+  return Object.fromEntries(entries);
+}
+
+export function evaluateComplete(policy: Policy, evidence: unknown): Witness {
+  const facts = knownFacts(policy, evidence);
+  if (Object.keys(facts).length !== policy.facts.length) {
+    throw new Error("a complete assignment requires every varying fact");
+  }
+  return evaluateWorld(
+    policy,
+    { ...policy.fixed, ...facts },
+    effectiveConditions(policy.rules),
+  );
+}
+
+function requireExhaustiveSize(policy: Policy) {
+  if (policy.facts.length > 8) {
+    throw new Error(
+      "exhaustive analysis supports at most 8 varying facts; use symbolic analysis for larger policies",
+    );
+  }
 }
 
 function completeWorlds(policy: Policy): Witness[] {
+  requireExhaustiveSize(policy);
+  const guards = effectiveConditions(policy.rules);
   return Array.from({ length: 2 ** policy.facts.length }, (_, bits) => {
     const facts = Object.fromEntries([
       ...Object.entries(policy.fixed),
       ...policy.facts.map((key, i) => [key, Boolean(bits & (1 << i))]),
     ]);
-    const matching = policy.rules.filter((rule) => holds(rule.when, facts));
-    const confirms = matching.filter((rule) => rule.effect === "confirm");
-    const decisive = confirms.length ? confirms : matching;
-    return {
-      verdict: matching.length && !confirms.length ? "allow" : "ask",
-      facts,
-      matching_rules: matching.map((rule) => rule.id).sort(),
-      decisive_rules: decisive.map((rule) => rule.id).sort(),
-    };
+    return evaluateWorld(policy, facts, guards);
   });
 }
 
@@ -257,9 +344,9 @@ function explain(
     );
   const reasons: Record<Verdict, string> = {
     allow:
-      "Every compatible completion has a matching allow rule and no matching confirm rule.",
+      "Every compatible completion has an effective allow rule and no effective confirm rule.",
     ask:
-      "Every compatible completion either matches a confirm rule or has no matching allow rule.",
+      "Every compatible completion has an effective confirm rule or lacks an effective allow rule.",
     ask_missing_evidence: "Compatible completions produce both allow and ask.",
   };
   return {
@@ -277,26 +364,16 @@ function explain(
 
 export function decide(policy: Policy, facts: Observation): Explanation {
   const partial = { known: 0, values: 0 };
-  for (const [key, value] of Object.entries(object(facts, "query facts"))) {
-    if (value !== null && typeof value !== "boolean") {
-      throw new Error(`fact ${key} must be true, false, or null`);
-    }
-    if (Object.hasOwn(policy.fixed, key)) {
-      if (value !== null && value !== policy.fixed[key]) {
-        throw new Error(`query contradicts fixed fact ${key}`);
-      }
-      continue;
-    }
+  for (const [key, value] of Object.entries(knownFacts(policy, facts))) {
     const i = policy.facts.indexOf(key);
-    if (i < 0) throw new Error(`unknown query fact ${key}`);
-    if (value !== null) partial.known |= 1 << i;
-    if (value === true) partial.values |= 1 << i;
+    partial.known |= 1 << i;
+    if (value) partial.values |= 1 << i;
   }
   const worlds = completeWorlds(policy);
   return explain(policy.facts, worlds, partial, compatible(worlds, partial));
 }
 
-function changeRule(policy: Policy, change: unknown) {
+export function changeRule(policy: Policy, change: unknown) {
   const proposal = fields(change, ["op", "rule"], "change");
   const op = proposal.op;
   if (op !== "add" && op !== "update") {
@@ -314,6 +391,7 @@ function changeRule(policy: Policy, change: unknown) {
   const rules = op === "add"
     ? [...policy.rules, rule]
     : policy.rules.map((r) => r.id === rule.id ? rule : r);
+  effectiveConditions(rules);
   return { op, id: rule.id, candidate: { ...policy, rules } };
 }
 
