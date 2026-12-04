@@ -1,0 +1,8 @@
+{
+  "op": "update",
+  "rule": {
+    "id": "spelling",
+    "effect": "allow",
+    "when": { "all": ["publish", "spelling_only"] }
+  }
+}

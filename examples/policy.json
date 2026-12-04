@@ -1,0 +1,16 @@
+{
+  "fixed": { "publish": true },
+  "facts": ["catalog_checked", "editor_reviewed", "spelling_only"],
+  "rules": [
+    {
+      "id": "publication",
+      "effect": "allow",
+      "when": { "all": ["publish", "catalog_checked", "editor_reviewed"] }
+    },
+    {
+      "id": "spelling",
+      "effect": "allow",
+      "when": { "all": ["publish", "catalog_checked", "spelling_only"] }
+    }
+  ]
+}
