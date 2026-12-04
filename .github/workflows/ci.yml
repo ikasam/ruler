@@ -17,6 +17,10 @@ jobs:
       - run: deno fmt --check *.ts examples/
       - run: deno lint
       - run: deno check cli.ts
-      - run: deno test --no-prompt
+      - run: 'python3 -m pip install --only-binary=:all: --no-deps z3-solver==4.15.4.0'
+      - run: z3 -version
+      - run: deno test --no-prompt --allow-run=z3
       - run: deno run --no-prompt --allow-read=examples cli.ts diff examples/policy.json examples/update.json
       - run: deno run --no-prompt --allow-read=examples cli.ts replay examples/policy.json examples/cases.json
+      - run: deno run --no-prompt --allow-read=examples --allow-run=z3 cli.ts query examples/policy.json examples/evidence.json
+      - run: deno run --no-prompt --allow-read=examples --allow-run=z3 cli.ts diff-symbolic examples/policy.json examples/update.json

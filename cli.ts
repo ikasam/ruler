@@ -1,8 +1,19 @@
-import { compare, decide, parsePolicy, type Policy } from "./engine.ts";
+import {
+  compare,
+  decide,
+  knownFacts,
+  parsePolicy,
+  type Policy,
+} from "./engine.ts";
+import { findOverlaps } from "./overlaps.ts";
+import { symbolicDecide, symbolicDiff } from "./symbolic.ts";
 
 const usage = `Read-only rule comparison and evidence replay
   cli.ts diff   POLICY.json CHANGE.json
   cli.ts replay POLICY.json CASES.json
+  cli.ts query POLICY.json EVIDENCE.json
+  cli.ts diff-symbolic POLICY.json CHANGE.json [EVIDENCE.json]
+  cli.ts overlaps POLICY.json EVIDENCE.json
 The result is written to standard output as JSON.`;
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -76,12 +87,33 @@ export function run(args: string[], read = Deno.readTextFileSync) {
   return command === "diff" ? compare(policy, data) : replay(policy, data);
 }
 
+export async function runCommand(args: string[], read = Deno.readTextFileSync) {
+  const [command, catalog, input] = args;
+  if (!["query", "diff-symbolic", "overlaps"].includes(command)) {
+    return run(args, read);
+  }
+  const scopedDiff = command === "diff-symbolic" && args.length === 4;
+  if (args.length !== 3 && !scopedDiff) throw new Error(usage);
+  const policy = parsePolicy(JSON.parse(read(catalog)));
+  const data: unknown = JSON.parse(read(input));
+  if (command === "query") return await symbolicDecide(policy, data);
+  if (command === "overlaps") return await findOverlaps(policy, data);
+  if (!scopedDiff) return await symbolicDiff(policy, data);
+  const observations = knownFacts(policy, JSON.parse(read(args[3])));
+  const scoped = {
+    ...policy,
+    fixed: { ...policy.fixed, ...observations },
+    facts: policy.facts.filter((fact) => !Object.hasOwn(observations, fact)),
+  };
+  return { evidence: observations, ...await symbolicDiff(scoped, data) };
+}
+
 if (import.meta.main) {
   if (Deno.args.length === 1 && ["--help", "-h"].includes(Deno.args[0])) {
     console.log(usage);
   } else {
     try {
-      console.log(JSON.stringify(run(Deno.args), null, 2));
+      console.log(JSON.stringify(await runCommand(Deno.args), null, 2));
     } catch (error) {
       console.error(error instanceof Error ? error.message : String(error));
       Deno.exitCode = 1;
