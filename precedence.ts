@@ -9,6 +9,9 @@ export function effectiveConditions(rules: Rule[]): Map<string, Formula> {
     for (const id of rule.overrides ?? []) {
       const winners = incoming.get(id);
       if (!winners) throw new Error(`unknown override target ${id}`);
+      if (byId.get(id)!.effect === "deny") {
+        throw new Error(`cannot override deny rule ${id}`);
+      }
       if (targets.has(id)) {
         throw new Error(`duplicate override ${rule.id} -> ${id}`);
       }

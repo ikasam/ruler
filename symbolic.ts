@@ -1,10 +1,12 @@
 import {
   changeRule,
+  completeVerdicts,
   evaluateComplete,
   type Formula,
   holds,
   knownFacts,
   type Policy,
+  type Rule,
   type Witness,
 } from "./engine.ts";
 import { effectiveConditions } from "./precedence.ts";
@@ -75,22 +77,26 @@ class Encoding {
         [rule.id, this.term(guards.get(rule.id)!)] as const
       ),
     );
-    const matchesFor = (effect: "allow" | "confirm") =>
+    const matchesFor = (effect: Rule["effect"]) =>
       policy.rules.filter((r) => r.effect === effect).map((r) =>
         matches.get(r.id)!
       );
+    const deny = this.define(join("or", matchesFor("deny")));
+    const noDeny = `(not ${deny})`;
     const noConfirm = this.define(`(not ${join("or", matchesFor("confirm"))})`);
     const allow = this.define(
-      join("and", [join("or", matchesFor("allow")), noConfirm]),
+      join("and", [join("or", matchesFor("allow")), noConfirm, noDeny]),
     );
+    const ask = this.define(join("and", [noDeny, `(not ${allow})`]));
+    const winningOutcome = { allow, confirm: ask, deny };
     const decisive = new Map(policy.rules.map((rule) => {
       const match = matches.get(rule.id)!;
       return [
         rule.id,
-        rule.effect === "allow" ? join("and", [noConfirm, match]) : match,
+        join("and", [winningOutcome[rule.effect], match]),
       ] as const;
     }));
-    return { allow, decisive };
+    return { allow, ask, deny, decisive };
   }
 }
 
@@ -210,14 +216,17 @@ export function findWitness(
 export function verdictFromSearches(
   allow: Search<Witness>["status"],
   ask: Search<Witness>["status"],
+  deny: Search<Witness>["status"] = "unsat",
 ) {
-  if (allow === "unknown" || ask === "unknown") return "inconclusive";
-  if (allow === "unsat" && ask === "unsat") {
+  const statuses = { allow, ask, deny };
+  if (Object.values(statuses).includes("unknown")) return "inconclusive";
+  const possible = completeVerdicts.filter((result) =>
+    statuses[result] === "sat"
+  );
+  if (!possible.length) {
     throw new Error("no assignment is compatible with valid Boolean evidence");
   }
-  if (allow === "unsat") return "ask";
-  if (ask === "unsat") return "allow";
-  return "ask_missing_evidence";
+  return possible.length === 1 ? possible[0] : "ask_missing_evidence";
 }
 
 export async function symbolicDecide(policy: Policy, evidence: unknown) {
@@ -227,7 +236,7 @@ export async function symbolicDecide(policy: Policy, evidence: unknown) {
   const outcome = (verdict: Witness["verdict"]) =>
     search(
       encoding,
-      verdict === "allow" ? terms.allow : `(not ${terms.allow})`,
+      terms[verdict],
       known,
       (facts) => {
         const witness = evaluateComplete(policy, facts);
@@ -237,8 +246,13 @@ export async function symbolicDecide(policy: Policy, evidence: unknown) {
         return witness;
       },
     );
-  const [allow, ask] = await Promise.all([outcome("allow"), outcome("ask")]);
-  return { verdict: verdictFromSearches(allow.status, ask.status), allow, ask };
+  const [allow, ask, deny] = await Promise.all(completeVerdicts.map(outcome));
+  return {
+    verdict: verdictFromSearches(allow.status, ask.status, deny.status),
+    allow,
+    ask,
+    deny,
+  };
 }
 
 export async function symbolicDiff(policy: Policy, change: unknown) {
@@ -255,7 +269,10 @@ export async function symbolicDiff(policy: Policy, change: unknown) {
       })`
     ),
   );
-  const changeOfVerdict = `(xor ${old.allow} ${updated.allow})`;
+  const changeOfVerdict = join(
+    "or",
+    completeVerdicts.map((v) => `(xor ${old[v]} ${updated[v]})`),
+  );
   const difference = (decision: boolean) => {
     const condition = decision
       ? changeOfVerdict

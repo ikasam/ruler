@@ -9,7 +9,7 @@ export type Formula =
 
 export interface Rule {
   id: string;
-  effect: "allow" | "confirm";
+  effect: "allow" | "confirm" | "deny";
   when: Formula;
   overrides?: string[];
 }
@@ -21,7 +21,8 @@ export interface Policy {
 }
 
 type Observation = Record<string, boolean | null>;
-type Outcome = "allow" | "ask";
+export const completeVerdicts = ["allow", "ask", "deny"] as const;
+type Outcome = typeof completeVerdicts[number];
 type Verdict = Outcome | "ask_missing_evidence";
 
 export interface Witness {
@@ -111,8 +112,11 @@ function formula(raw: unknown, names: Set<string>, path: string): Formula {
 function parseRule(raw: unknown, names: Set<string>, path: string): Rule {
   const entry = fields(raw, ["id", "effect", "when"], path, ["overrides"]);
   const id = name(entry.id, path + ".id");
-  if (entry.effect !== "allow" && entry.effect !== "confirm") {
-    throw new Error(`${path}.effect must be allow or confirm`);
+  if (
+    entry.effect !== "allow" && entry.effect !== "confirm" &&
+    entry.effect !== "deny"
+  ) {
+    throw new Error(`${path}.effect must be allow, confirm, or deny`);
   }
   if ("overrides" in entry && !Array.isArray(entry.overrides)) {
     throw new Error(`${path}.overrides must be an array of rule IDs`);
@@ -200,10 +204,15 @@ function evaluateWorld(
     const guard = guards.get(rule.id)!;
     return guard === rule.when || holds(guard, facts, cache);
   });
-  const confirms = active.filter((rule) => rule.effect === "confirm");
-  const decisive = confirms.length ? confirms : active;
+  const effects = new Set(active.map((rule) => rule.effect));
+  const highest = effects.has("deny")
+    ? "deny"
+    : effects.has("confirm")
+    ? "confirm"
+    : "allow";
+  const decisive = active.filter((rule) => rule.effect === highest);
   return {
-    verdict: active.length && !confirms.length ? "allow" : "ask",
+    verdict: !active.length || highest === "confirm" ? "ask" : highest,
     facts,
     matching_rules: matching.map((rule) => rule.id).sort(),
     decisive_rules: decisive.map((rule) => rule.id).sort(),
@@ -324,15 +333,21 @@ function explain(
   indices: number[],
 ): Explanation {
   const outcome = verdict(worlds, indices);
-  const allow = indices.find((i) => worlds[i].verdict === "allow");
-  const ask = indices.find((i) => worlds[i].verdict === "ask");
-  const witnesses = [allow, ask].filter((i): i is number => i !== undefined)
-    .map((i) => worlds[i]);
+  const examples = new Map<Outcome, number>();
+  for (const i of indices) {
+    const result = worlds[i].verdict;
+    if (!examples.has(result)) examples.set(result, i);
+  }
+  const witnesses = completeVerdicts.flatMap((result) => {
+    const i = examples.get(result);
+    return i === undefined ? [] : [worlds[i]];
+  });
+  const allow = examples.get("allow");
   const sufficient = allow === undefined ? null : minimalEvidence(
     names,
     (worlds.length - 1) & ~partial.known,
     allow,
-    indices.filter((i) => worlds[i].verdict === "ask"),
+    indices.filter((i) => worlds[i].verdict !== "allow"),
   );
   const supporting = outcome === "ask_missing_evidence"
     ? null
@@ -344,10 +359,13 @@ function explain(
     );
   const reasons: Record<Verdict, string> = {
     allow:
-      "Every compatible completion has an effective allow rule and no effective confirm rule.",
+      "Every compatible completion has an effective allow rule with no effective confirm or deny rule.",
     ask:
-      "Every compatible completion has an effective confirm rule or lacks an effective allow rule.",
-    ask_missing_evidence: "Compatible completions produce both allow and ask.",
+      "Every compatible completion avoids a deny and either has an effective confirm rule or lacks an effective allow rule.",
+    deny: "Every compatible completion matches a deny rule.",
+    ask_missing_evidence: `Compatible completions produce different verdicts (${
+      witnesses.map((w) => w.verdict).join(", ")
+    }).`,
   };
   return {
     input_facts: { ...worlds[0].facts, ...observation(names, partial) },
