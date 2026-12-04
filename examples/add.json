@@ -1,0 +1,8 @@
+{
+  "op": "add",
+  "rule": {
+    "id": "confirm-unchecked",
+    "effect": "confirm",
+    "when": { "all": ["publish", { "not": "editor_reviewed" }] }
+  }
+}

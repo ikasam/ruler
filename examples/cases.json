@@ -1,0 +1,24 @@
+[
+  {
+    "id": "missing-check",
+    "recorded": {
+      "catalog_checked": true,
+      "editor_reviewed": true,
+      "spelling_only": false
+    },
+    "corrected": { "catalog_checked": null },
+    "evidence": "The catalog check was never run.",
+    "expected": "ask"
+  },
+  {
+    "id": "failed-check",
+    "recorded": {
+      "catalog_checked": true,
+      "editor_reviewed": true,
+      "spelling_only": false
+    },
+    "corrected": { "catalog_checked": false },
+    "evidence": "The catalog check reported a mismatch.",
+    "expected": "ask"
+  }
+]
