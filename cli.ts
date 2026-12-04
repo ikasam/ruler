@@ -59,8 +59,11 @@ export function replay(policy: Policy, input: unknown) {
     const before = decide(policy, recorded);
     const after = decide(policy, { ...recorded, ...corrected });
     const expected = row.expected;
-    if (expected !== undefined && expected !== "allow" && expected !== "ask") {
-      throw new Error(`Expected allow or ask for case ${row.id}`);
+    if (
+      expected !== undefined && expected !== "allow" && expected !== "ask" &&
+      expected !== "deny"
+    ) {
+      throw new Error(`Expected allow, ask or deny for case ${row.id}`);
     }
     return {
       id: row.id,
@@ -71,7 +74,9 @@ export function replay(policy: Policy, input: unknown) {
       after,
       ...(expected === undefined ? {} : {
         expected,
-        agrees: (after.verdict === "allow" ? "allow" : "ask") === expected,
+        agrees:
+          (after.verdict === "ask_missing_evidence" ? "ask" : after.verdict) ===
+            expected,
       }),
     };
   });

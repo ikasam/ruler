@@ -25,10 +25,10 @@ ruler replay examples/policy.json examples/cases.json
 
 ## Write a policy and compare a proposal
 
-- `fixed` sets Boolean facts for the entire analysis. `facts` lists independently varying facts. Rules have a unique `id`, an `effect` of `allow` or `confirm`, and a `when` expression. Expressions accept fact names, Boolean literals, or nested `all`, `any`, and `not`.
-- An optional `overrides` array names rules to suppress when this rule is effective. If a higher-priority rule suppresses this one, its own overrides cease to apply. Rule order is immaterial. Cycles and unknown targets are errors.
+- `fixed` sets Boolean facts for the entire analysis. `facts` lists independently varying facts. Rules have a unique `id`, an `effect` of `allow`, `confirm`, or `deny`, and a `when` expression. Expressions accept fact names, Boolean literals, or nested `all`, `any`, and `not`.
+- An optional `overrides` array names rules to suppress when this rule is effective. If a higher-priority rule suppresses this one, its own overrides cease to apply. Rule order is immaterial. A `deny` rule is absolute. Naming one as an override target is an error, as are cycles and unknown targets.
 - A proposal contains `op` (`add` or `update`) and a complete `rule`. An update replaces the rule with the same ID for that comparison.
-- After applying overrides, an effective confirmation rule takes precedence. Otherwise any effective allow rule allows the action. When no rule applies, the result is `ask`. For partial evidence, exhaustive replay checks every completion. If some allow and others ask, it returns `ask_missing_evidence` with examples of each and one sufficient way to resolve the missing facts in favor of allow.
+- A matching `deny` prohibits the action even when a permission or confirmation also matches. Its ID appears in `decisive_rules`; `matching_rules` retains every match. Otherwise an effective confirmation or the absence of a permission yields `ask`. Remaining effective permissions yield `allow`. With partial evidence, different possible outcomes yield `ask_missing_evidence`. Establish the missing facts before acting. An approval cannot waive a matching prohibition.
 - `diff` checks true, false and unknown for each varying fact. It counts verdict changes, changes in which rules or completions determine an unchanged verdict, and unchanged inputs. Each transition group includes a concrete witness. The counts describe the declared input space, with all combinations treated as possible.
 
 ## Check a larger policy with Z3
@@ -41,14 +41,14 @@ deno run --no-prompt --allow-read=examples --allow-run=z3 cli.ts diff-symbolic e
 deno run --no-prompt --allow-read=examples --allow-run=z3 cli.ts overlaps examples/policy.json examples/evidence.json
 ```
 
-- `query` asks whether the evidence admits an allow and whether it admits an ask. If both are possible, the two witnesses show which missing facts can distinguish the outcomes. Omit a fact or use `null` to leave it unknown.
+- `query` checks `allow`, `ask`, and `deny` independently. Each feasible outcome has a witness. For example, when a gallery is closed and the visitor has a pass, a closure prohibition can produce `deny: sat`, `allow: unsat`, and `ask: unsat`. Omit a fact or use `null` to leave it unknown.
 - `diff-symbolic` searches for two complete inputs, one where the verdict changes and one where only the set of decisive rule IDs changes. An optional fourth argument supplies evidence to restrict the search to a particular operation.
-- `overlaps` checks each allow/confirm pair after applying declared overrides. For a pair that can still apply together, it returns the input and how the evaluator settled it. Provide `{}` for an unrestricted search.
+- `overlaps` checks effective allow/confirm pairs. For allow/deny and confirm/deny pairs it compares the original conditions, so the witness shows which matching permission or confirmation the prohibition blocks. Provide `{}` for an unrestricted search.
 
 Each search returns `sat` with a witness checked against the concrete evaluator, `unsat` when no such input exists, or `unknown` when Z3 cannot decide within its search budget. An inconclusive query requires human review. These results cover the Boolean combinations admitted by the model. Facts established by people or external tools, constraints on which inputs can occur, and the translation from a source rule to a formula must be justified separately.
 
 ## Replay evidence
 
-Each case contains an `id`, the `recorded` fact values, a `corrected` subset that replaces selected values, and an `evidence` note. An optional `expected` value records an independently established action (`allow` or `ask`). A missing fact or explicit `null` leaves the varying fact unknown. Both flavors of ask require confirmation, so either can agree with an expected action of `ask`. Ruler explains the decision conditional on the supplied evidence. The caller establishes the provenance of that evidence.
+Each case contains an `id`, the `recorded` fact values, a `corrected` subset that replaces selected values, and an `evidence` note. An optional `expected` value records an independently established action (`allow`, `ask`, or `deny`). A missing fact or explicit `null` leaves the varying fact unknown. A request for missing facts counts as a referral (`ask`) in replay. A settled `deny` agrees only with an expected `deny`. Ruler explains the decision conditional on the supplied evidence. The caller establishes the provenance of that evidence.
 
 With Z3 on PATH, run the tests with `deno test --no-prompt --allow-run=z3`. The name comes from the Ruler Servant class in TYPE-MOON's Fate series.
