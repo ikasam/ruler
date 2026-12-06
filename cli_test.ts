@@ -1,10 +1,46 @@
 import assert from "node:assert/strict";
-import { replay, run } from "./cli.ts";
+import { replay, run, runCommand } from "./cli.ts";
 import { parsePolicy } from "./engine.ts";
 import samplePolicy from "./examples/policy.json" with { type: "json" };
 import cases from "./examples/cases.json" with { type: "json" };
 import add from "./examples/add.json" with { type: "json" };
 import update from "./examples/update.json" with { type: "json" };
+import book from "./examples/rulebook.json" with { type: "json" };
+import roomContext from "./examples/room-context.json" with { type: "json" };
+
+Deno.test("ask returns both the recorded decision and the approval conditions", async () => {
+  const read = () => JSON.stringify(book);
+  const result = await runCommand([
+    "ask",
+    "book",
+    "Where should an evening class meet?",
+  ], read);
+  assert("decisions" in result);
+  assert.deepEqual(result.decisions.map((r) => r.id), ["reading-room"]);
+  assert.equal(result.decisions[0].rule, book.records[0].rule);
+  assert.deepEqual(result.approvals.map((r) => r.id), ["reservation"]);
+  assert.equal(result.operation, null);
+});
+
+Deno.test("a question matching no approval still checks the entire operation policy", async () => {
+  const read = (path: string | URL) =>
+    JSON.stringify(path === "book" ? book : roomContext);
+  const result = await runCommand(
+    ["ask", "book", "reading-room", "context"],
+    read,
+  );
+  assert("approvals" in result);
+  assert.deepEqual(result.approvals, []);
+  assert.equal(result.operation?.verdict, "deny");
+  assert.equal(result.operation.deny.status, "sat");
+  assert.deepEqual(result.operation.deny.witness.decisive_rules, [
+    "closed-room",
+  ]);
+  await assert.rejects(() => runCommand(["ask", "book", "   "], read));
+  await assert.rejects(() =>
+    runCommand(["ask", "book", "evening class", "context", "extra"], read)
+  );
+});
 
 Deno.test("replay distinguishes unobserved and failed evidence for the same claimed action", () => {
   const output = replay(parsePolicy(samplePolicy), cases);

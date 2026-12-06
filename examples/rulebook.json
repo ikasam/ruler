@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "records": [
+    {
+      "id": "reading-room",
+      "rev": 2,
+      "kind": "decision",
+      "status": "active",
+      "title": "Study room for evening classes",
+      "question": "Where should an evening class meet?",
+      "rule": "Use the reading room for an evening class.",
+      "terms": [
+        [
+          "evening",
+          "class"
+        ]
+      ],
+      "scope": {
+        "applies": "Classes at the neighborhood library"
+      },
+      "sources": [
+        "meeting-12"
+      ],
+      "coverage": "decision",
+      "branches": []
+    },
+    {
+      "id": "reservation",
+      "rev": 1,
+      "kind": "approval-rule",
+      "status": "active",
+      "title": "Reserve the reading room",
+      "question": "May an evening class reserve the reading room?",
+      "rule": "A librarian may reserve the room. A closure prohibits making a reservation.",
+      "terms": [
+        [
+          "evening",
+          "class"
+        ],
+        [
+          "reserve",
+          "room"
+        ]
+      ],
+      "scope": {
+        "applies": "Reservations at the neighborhood library"
+      },
+      "sources": [
+        "meeting-14"
+      ],
+      "coverage": "bound",
+      "branches": [
+        "librarian-reservation",
+        "closed-room"
+      ]
+    }
+  ],
+  "policy": {
+    "fixed": {},
+    "facts": [
+      "librarian",
+      "closed"
+    ],
+    "rules": [
+      {
+        "id": "librarian-reservation",
+        "effect": "allow",
+        "when": "librarian"
+      },
+      {
+        "id": "closed-room",
+        "effect": "deny",
+        "when": "closed"
+      },
+      {
+        "id": "human-confirmation",
+        "effect": "confirm",
+        "when": true
+      }
+    ]
+  }
+}

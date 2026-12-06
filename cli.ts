@@ -6,6 +6,7 @@ import {
   type Policy,
 } from "./engine.ts";
 import { findOverlaps } from "./overlaps.ts";
+import { lookupBook, parseLookupContext, parseRulebook } from "./rulebook.ts";
 import { symbolicDecide, symbolicDiff } from "./symbolic.ts";
 
 const usage = `Read-only rule comparison and evidence replay
@@ -14,6 +15,7 @@ const usage = `Read-only rule comparison and evidence replay
   cli.ts query POLICY.json EVIDENCE.json
   cli.ts diff-symbolic POLICY.json CHANGE.json [EVIDENCE.json]
   cli.ts overlaps POLICY.json EVIDENCE.json
+  cli.ts ask RULEBOOK.json "QUESTION" [CONTEXT.json]
 The result is written to standard output as JSON.`;
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -94,6 +96,19 @@ export function run(args: string[], read = Deno.readTextFileSync) {
 
 export async function runCommand(args: string[], read = Deno.readTextFileSync) {
   const [command, catalog, input] = args;
+  if (command === "ask") {
+    if (args.length !== 3 && args.length !== 4) throw new Error(usage);
+    const book = parseRulebook(JSON.parse(read(catalog)));
+    const context = parseLookupContext(
+      args.length === 4 ? JSON.parse(read(args[3])) : {},
+    );
+    const answer = lookupBook(book, input, context);
+    if (context.facts === undefined) return { ...answer, operation: null };
+    return {
+      ...answer,
+      operation: await symbolicDecide(book.policy, context.facts),
+    };
+  }
   if (!["query", "diff-symbolic", "overlaps"].includes(command)) {
     return run(args, read);
   }

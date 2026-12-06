@@ -23,7 +23,22 @@ deno install --global --no-prompt --allow-read --name ruler ./cli.ts
 ruler replay examples/policy.json examples/cases.json
 ```
 
+## Ask a question about a rulebook
+
+```sh
+deno run --no-prompt --allow-read=examples cli.ts ask examples/rulebook.json "Where should an evening class meet?"
+deno run --no-prompt --allow-read=examples --allow-run=z3 cli.ts ask examples/rulebook.json "Where should an evening class meet?" examples/room-context.json
+```
+
+The first command returns the decision to use the reading room, its source, and a separate record of the conditions for reserving it. The second adds evidence that the room is closed. The recorded choice of venue still matches, and the operation verdict is `deny`.
+
+Each rulebook contains its version, the records to search, and a guarded operation policy. Ask by exact ID, recorded question or title, or use a phrase that contains one of the record's groups of terms. All terms within a group must match. The response keeps multiple candidates with their IDs, revisions, text, scope and source references. It also reports which approval conditions have been translated into formulas. Check the stated scope before relying on a candidate. A question without a match leaves the answer open.
+
+An optional context file can supply `repo`, `as_of` and/or `facts`. Only supplying `facts` starts Z3. It evaluates the entire guarded policy, including prohibitions outside the text matches. A match by itself grants no permission. Inputs for further questions or evidence collection stay with the calling agent.
+
 ## Write a policy and compare a proposal
+
+Use a policy file for the evaluation commands below. Use a rulebook when an agent also needs recorded answers and their sources.
 
 - `fixed` sets Boolean facts for the entire analysis. `facts` lists independently varying facts. Rules have a unique `id`, an `effect` of `allow`, `confirm`, or `deny`, and a `when` expression. Expressions accept fact names, Boolean literals, or nested `all`, `any`, and `not`.
 - An optional `overrides` array names rules to suppress when this rule is effective. If a higher-priority rule suppresses this one, its own overrides cease to apply. Rule order is immaterial. A `deny` rule is absolute. Naming one as an override target is an error, as are cycles and unknown targets.
