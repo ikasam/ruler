@@ -131,6 +131,44 @@ Deno.test("repo restrictions, expiry boundaries and cancellation also apply to e
   );
 });
 
+Deno.test("explicit exclusions retain their provenance and send exact questions to review", () => {
+  const excludes = [{
+    text: "Café $1.00?\nReserve V1",
+    repo: "city",
+    gate: "decision-3",
+  }];
+  const tab_sources = [{
+    task: "visit",
+    comment: "note-1",
+    source_at: "2030-01-12T11:30:00Z",
+    text: "Check the inventory.",
+  }];
+  const sample = book([{
+    ...entry,
+    terms: [["reserve"]],
+    excludes,
+    tab_sources,
+  }]);
+  const question = "Cafe\u0301 $1.00?  \r\nReserve V1\n";
+  const result = lookup(sample, question, { repo: "city" });
+  assert.equal(result.status, "review_required");
+  assert.deepEqual(result.review_candidates[0].scope_issues, [
+    "excluded_question",
+  ]);
+  assert.deepEqual(result.review_candidates[0].excludes, excludes);
+  assert.deepEqual(result.review_candidates[0].tab_sources, tab_sources);
+  assert.equal(
+    lookup(sample, question).review_candidates[0].matched_by.exclusion,
+    true,
+  );
+  for (const other of ["Café $100?\nReserve V1", "Café $1.00?\nReserve v1"]) {
+    assert.equal(lookup(sample, other, { repo: "city" }).status, "matches");
+  }
+  assert.equal(lookup(sample, question, { repo: "village" }).status, "matches");
+  const noTerms = book([{ ...entry, excludes }]);
+  assert.equal(lookup(noTerms, question).status, "review_required");
+});
+
 Deno.test("rulebook validates ownership, retired records and an unsuppressible confirmation guard", () => {
   const allow = { id: "checkout", effect: "allow", when: "open" };
   const bound = {

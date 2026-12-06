@@ -34,7 +34,9 @@ The first command returns the decision to use the reading room, its source, and 
 
 Each rulebook contains its version, the records to search, and a guarded operation policy. Ask by exact ID, recorded question or title, or use a phrase that contains one of the record's groups of terms. All terms within a group must match. The response keeps multiple candidates with their IDs, revisions, text, scope and source references. It also reports which approval conditions have been translated into formulas. Check the stated scope before relying on a candidate. A question without a match leaves the answer open.
 
-An optional context file can supply `repo`, `as_of` and/or `facts`. Only supplying `facts` starts Z3. It evaluates the entire guarded policy, including prohibitions outside the text matches. A match by itself grants no permission. Inputs for further questions or evidence collection stay with the calling agent.
+An optional context file can supply `repo`, `as_of` and/or `facts`. The lookup uses the current time unless you set `as_of`. A record with a missing or mismatched repository, a reached deadline, or an explicitly excluded question appears under `review_candidates`. Free-text scope conditions remain visible for the caller to check.
+
+Supplying `facts` starts Z3. It evaluates the entire guarded policy, including prohibitions outside the text matches. A match by itself grants no permission. Inputs for further questions or evidence collection stay with the calling agent.
 
 ## Write a policy and compare a proposal
 

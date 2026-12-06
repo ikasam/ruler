@@ -17,6 +17,8 @@ interface Entry {
   source_text?: unknown;
   added_by_agent?: unknown;
   review?: unknown;
+  excludes?: (Record<string, unknown> & { text: string })[];
+  tab_sources?: Record<string, unknown>[];
   source_kind?: string;
   why?: string;
 }
@@ -100,6 +102,23 @@ function parseEntry(input: unknown): Entry {
   }
   for (const k of ["source_text", "added_by_agent", "review"] as const) {
     if (Object.hasOwn(r, k)) extra[k] = r[k];
+  }
+  if (Object.hasOwn(r, "excludes")) {
+    if (!Array.isArray(r.excludes)) {
+      throw new Error(`Invalid excludes for ${id}`);
+    }
+    extra.excludes = r.excludes.map((value) => {
+      const entry = object(value, "exclusion");
+      return { ...entry, text: text(entry.text, "excluded question") };
+    });
+  }
+  if (Object.hasOwn(r, "tab_sources")) {
+    if (!Array.isArray(r.tab_sources)) {
+      throw new Error(`Invalid tab_sources for ${id}`);
+    }
+    extra.tab_sources = r.tab_sources.map((value) =>
+      object(value, "tab source")
+    );
   }
   for (const k of ["why", "source_kind"] as const) {
     if (Object.hasOwn(r, k)) {
@@ -229,6 +248,12 @@ function forms(s: string) {
   };
 }
 
+// Identity of an excluded question retains its case, punctuation and digits.
+function exactQuestion(s: string): string {
+  return s.normalize("NFC").replace(/\r\n?/g, "\n").split("\n")
+    .map((line) => line.trimEnd()).join("\n").trimEnd();
+}
+
 function isContinuation(c: string | undefined): boolean {
   return c !== undefined && word.test(c) && !cjk.test(c);
 }
@@ -290,6 +315,7 @@ function scopeIssues(
 export function lookupBook(book: Book, question: string, ctx: Context) {
   const topic = text(question, "question").trim();
   const query = forms(topic);
+  const exact = exactQuestion(question);
   const now = ctx.as_of ? instant(ctx.as_of)! : BigInt(Date.now()) * 1_000_000n;
   const rules = new Map(book.policy.rules.map((rule) => [rule.id, rule]));
   type Hit = Entry & {
@@ -297,6 +323,7 @@ export function lookupBook(book: Book, question: string, ctx: Context) {
       id: boolean;
       question: boolean;
       title: boolean;
+      exclusion: boolean;
       term_groups: string[][];
     };
     scope_issues: string[];
@@ -312,15 +339,23 @@ export function lookupBook(book: Book, question: string, ctx: Context) {
       question: query.spaced !== "" &&
         query.spaced === forms(r.question).spaced,
       title: query.spaced !== "" && query.spaced === forms(r.title).spaced,
+      exclusion: r.excludes?.some((entry) =>
+        exactQuestion(entry.text) === exact &&
+        (!ctx.repo || !Object.hasOwn(entry, "repo") || entry.repo === ctx.repo)
+      ) ?? false,
       term_groups: r.terms.filter((group) =>
-        group.every((term) => termMatches(term, query))
+        group.every((term) =>
+          termMatches(term, query)
+        )
       ),
     };
     if (
       !matched_by.id && !matched_by.question && !matched_by.title &&
+      !matched_by.exclusion &&
       !matched_by.term_groups.length
     ) continue;
     const scope_issues = scopeIssues(r.scope, ctx, now);
+    if (matched_by.exclusion) scope_issues.push("excluded_question");
     const hit = {
       ...r,
       matched_by,
