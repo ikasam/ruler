@@ -150,6 +150,69 @@ Deno.test("an additional signoff is a separate episode from the human reboot", a
   assert.deepEqual(host.steps[0].decisive_rules, ["operations-signoff"]);
 });
 
+Deno.test("count approval if every executable completion of an uncertain step requires it", async () => {
+  const service = scenario.plans[0];
+  const offer = (
+    id: string,
+    hostReboot: boolean | null,
+    extraApproval: boolean,
+  ) => ({
+    ...service,
+    id,
+    steps: [{
+      ...service.steps[0],
+      facts: {
+        service_restart: true,
+        host_reboot: hostReboot,
+        extra_approval: extraApproval,
+      },
+    }],
+  });
+  for (
+    const sample of [
+      {
+        knownApproval: false,
+        pendingApproval: true,
+        possible: ["ask", "deny"],
+        lower: 1,
+        status: "recommended",
+      },
+      {
+        knownApproval: true,
+        pendingApproval: true,
+        possible: ["ask", "deny"],
+        lower: 1,
+        status: "needs_evidence",
+      },
+      {
+        knownApproval: true,
+        pendingApproval: false,
+        possible: ["allow", "deny"],
+        lower: 0,
+        status: "needs_evidence",
+      },
+    ]
+  ) {
+    const result = await chooseGoal("service-healthy", {
+      ...scenario,
+      plans: [
+        offer("known", false, sample.knownApproval),
+        offer("pending", null, sample.pendingApproval),
+      ],
+    });
+    assert.equal(result.status, sample.status);
+    assert.deepEqual(
+      result.recommended,
+      sample.status === "recommended" ? ["known"] : [],
+    );
+    const pending = result.plans.find((p) => p.id === "pending")!;
+    assert.equal(pending.minimum_interventions, sample.lower);
+    assert.equal(pending.interventions, null);
+    assert.equal(pending.steps[0].approval, "unknown");
+    assert.deepEqual(pending.steps[0].possible_verdicts, sample.possible);
+  }
+});
+
 Deno.test("a known human-only prohibition rejects an agent reboot even when approval facts are missing", async () => {
   const [service, host] = scenario.plans;
   const attempted = {
@@ -248,5 +311,7 @@ Deno.test("the bounded comparison counts only remaining referenced facts", () =>
     Object.fromEntries(facts.slice(0, 5).map((f) => [f, true])),
   );
   assert.equal(partial.verdict_basis, "different_completions");
-  assert.equal(assess(facts, {}).verdict_basis, "exhaustive_limit");
+  const limited = assess(facts, {});
+  assert.equal(limited.verdict_basis, "exhaustive_limit");
+  assert.equal(limited.possible_verdicts, null);
 });

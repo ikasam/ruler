@@ -38,7 +38,7 @@ The policy's optional `human_actor_fact` names a varying fact that `choose` deri
 
 The plans file declares named goals, a forecast for each plan's outcome (`met` and its supporting `evidence`), and ordered steps with an `actor`, `action` and policy `facts`. The caller supplies these forecasts. A human-performed step counts as one intervention. A policy verdict of `ask` adds one separate approval for that step, including when no permission matches. A `deny` anywhere in the plan or a known unmet goal excludes the plan. The result lists every minimum-cost plan when several tie.
 
-A missing outcome or `met: null` leaves goal attainment unknown. For partial step evidence, `choose` checks every combination of up to eight missing facts referenced by policy rules. If all combinations agree, it reports their common verdict and the union of their decisive rule IDs. Above that limit the step stays unresolved. If an unresolved plan could beat or tie the best established plan, the command returns `needs_evidence`. Reported costs cover the submitted steps and their execution approvals.
+A missing outcome or `met: null` leaves goal attainment unknown. For partial step evidence, `choose` checks every combination of up to eight missing facts referenced by policy rules. If all combinations agree, it reports their common verdict and the union of their decisive rule IDs. Above that limit the step stays unresolved. If the only possible verdicts are `ask` and `deny`, proceeding with that step would require at least one approval. If an unresolved plan could beat or tie the best established plan, the command returns `needs_evidence`. Reported costs cover the submitted steps and their execution approvals.
 
 ## Ask a question about a rulebook
 

@@ -40,6 +40,7 @@ function assessOperation(
     const result = evaluateComplete(policy, observed);
     return {
       verdict: result.verdict,
+      possible_verdicts: [result.verdict],
       rules: result.decisive_rules,
       basis: "complete_evidence" as const,
     };
@@ -50,6 +51,7 @@ function assessOperation(
   if (varying.length > exhaustiveFactLimit) {
     return {
       verdict: "unknown" as const,
+      possible_verdicts: null,
       rules: [],
       basis: "exhaustive_limit" as const,
     };
@@ -63,12 +65,14 @@ function assessOperation(
   if (result.verdict === "ask_missing_evidence") {
     return {
       verdict: "unknown" as const,
+      possible_verdicts: result.witnesses.map((world) => world.verdict),
       rules: [],
       basis: "different_completions" as const,
     };
   }
   return {
     verdict: result.verdict,
+    possible_verdicts: [result.verdict],
     rules: result.rules,
     basis: "every_completion" as const,
   };
@@ -129,6 +133,7 @@ function evaluateStep(
     action,
     actor,
     verdict,
+    possible_verdicts: assessment.possible_verdicts,
     approval: approvals[verdict],
     approval_reason: approvalReason,
     verdict_basis: assessment.basis,
@@ -187,7 +192,12 @@ function evaluatePlan(
     reasons.push("goal_met", "steps_permitted_or_require_approval");
   }
   const manual = steps.filter((step) => step.actor === "human").length;
-  const approvals = steps.filter((step) => step.approval === "required").length;
+  // If every executable completion asks, its approval is a lower bound even
+  // when other completions would prohibit the step entirely.
+  const approvals =
+    steps.filter(({ possible_verdicts }) =>
+      possible_verdicts?.includes("ask") && !possible_verdicts.includes("allow")
+    ).length;
   const minimum = manual + approvals;
   return {
     id,
