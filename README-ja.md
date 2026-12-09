@@ -23,6 +23,23 @@ deno install --global --no-prompt --allow-read --name ruler ./cli.ts
 ruler replay examples/policy.json examples/cases.json
 ```
 
+## 目的に合う案を選ぶ
+
+`choose POLICY.json PLANS.json GOAL_ID` は、ファイルに記載された候補を比較し、推奨案を出力します。各手順には `query` と同じ操作ポリシーの確認・禁止ルールが適用されます。実台帳から取り込んだファイルを使う場合は、確認ルールを含む `policy.json` を指定してください。
+
+```sh
+deno run --no-prompt --allow-read=examples cli.ts choose examples/choose-policy.json examples/choose-plans.json service-healthy
+deno run --no-prompt --allow-read=examples cli.ts choose examples/choose-policy.json examples/choose-plans.json updated-kernel-running
+```
+
+Ruler の目的の一つは、依頼を完了するために必要な人間の介入を最小限にすることです。この公開例では、エージェントの稼働ホストを再起動できるのは人間です。サービスの再起動で正常応答が戻るなら、`service-healthy` には介入0回の `restart-service` を推奨します。次回の起動に使う設定が済んだカーネルを実際に稼働させる `updated-kernel-running` には、`reboot-host` を推奨します。人が再起動を行うので介入は1回です。この例では、担当者が実行するための追加承認は不要です。
+
+ポリシーの任意項目 `human_actor_fact` には、各手順の実行者（`actor`）から値を決める可変の事実名を指定します。これを使って、人に限った操作をエージェントが行う案を禁止できます。手順に実行者と矛盾する事実を書くと入力エラーになります。`plans` で推奨されたIDを見ると、達成見込みの根拠、実行者、実行時の承認、判定に使ったルールIDが分かります。`choose` は入力された事実と見込みを使って比較します。実際の操作・実行者・承認状態は実行側で確認します。
+
+候補ファイルには、目的のIDと説明、各案が目的を達成できる見込み（`met`）と根拠（`evidence`）、実行順に並べた手順を記録します。達成見込みは呼び出し側が提示します。各手順は実行者（`actor`）、操作（`action`）、判定に使う事実（`facts`）を持ちます。人が実行する手順は1回と数え、ポリシーが `ask` を返せば別に承認1回を加えます。許可に該当するルールがない場合も承認が必要です。禁止される手順がある案や目的を達成できない案は除外し、最少回数で同率の案はすべて返します。
+
+目的の達成見込みが未登録または `met: null` なら、達成できるかは未確定です。各手順でルールが参照する事実のうち、不明なものが8個以下なら全組み合わせを調べます。判定が一致すれば、その判定と、各組み合わせで決め手になったルールIDの一覧を返します。8個を超えるときはその手順の判定を保留します。取り得る判定が `ask` と `deny` の2つなら、その手順を実行できる場合には承認が少なくとも1回必要です。未確定の案が同率最少になるか、さらに少ない回数で済む可能性があれば、`needs_evidence` を返します。回数は記載した手順と、それぞれに必要な実行時の承認を対象にします。
+
 ## 台帳に質問する
 
 ```sh

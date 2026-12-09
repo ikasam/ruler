@@ -20,6 +20,10 @@ jobs:
       - run: 'python3 -m pip install --only-binary=:all: --no-deps z3-solver==4.15.4.0'
       - run: z3 -version
       - run: deno test --no-prompt --allow-run=z3
+      - name: Compare service recovery and host restart with read-only access
+        run: |
+          deno run --no-prompt --allow-read=examples cli.ts choose examples/choose-policy.json examples/choose-plans.json service-healthy
+          deno run --no-prompt --allow-read=examples cli.ts choose examples/choose-policy.json examples/choose-plans.json updated-kernel-running
       - run: deno run --no-prompt --allow-read=examples cli.ts diff examples/policy.json examples/update.json
       - run: deno run --no-prompt --allow-read=examples cli.ts replay examples/policy.json examples/cases.json
       - run: deno run --no-prompt --allow-read=examples --allow-run=z3 cli.ts query examples/policy.json examples/evidence.json

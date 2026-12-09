@@ -1,0 +1,58 @@
+{
+  "goals": {
+    "service-healthy": "The service passes its health check.",
+    "updated-kernel-running": "The running kernel matches the staged update."
+  },
+  "plans": [
+    {
+      "id": "restart-service",
+      "outcomes": {
+        "service-healthy": {
+          "met": true,
+          "evidence": "Scenario: restarting the service restores its health check."
+        },
+        "updated-kernel-running": {
+          "met": false,
+          "evidence": "The running kernel is older than the staged update. Restarting the service keeps that kernel running."
+        }
+      },
+      "steps": [
+        {
+          "id": "service-restart",
+          "action": "Restart the service.",
+          "actor": "agent",
+          "facts": {
+            "service_restart": true,
+            "host_reboot": false,
+            "extra_approval": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "reboot-host",
+      "outcomes": {
+        "service-healthy": {
+          "met": true,
+          "evidence": "Scenario: the service starts on boot and passes its health check."
+        },
+        "updated-kernel-running": {
+          "met": true,
+          "evidence": "Scenario: the compatible update is staged and selected for the next boot. After a successful reboot, verify the running version against it."
+        }
+      },
+      "steps": [
+        {
+          "id": "host-restart",
+          "action": "Reboot the host.",
+          "actor": "human",
+          "facts": {
+            "service_restart": false,
+            "host_reboot": true,
+            "extra_approval": false
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import { choose } from "./choose.ts";
 import {
   compare,
   decide,
@@ -16,6 +17,7 @@ const usage = `Read-only rule comparison and evidence replay
   cli.ts diff-symbolic POLICY.json CHANGE.json [EVIDENCE.json]
   cli.ts overlaps POLICY.json EVIDENCE.json
   cli.ts ask RULEBOOK.json "QUESTION" [CONTEXT.json]
+  cli.ts choose POLICY.json PLANS.json GOAL_ID
 The result is written to standard output as JSON.`;
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -96,6 +98,14 @@ export function run(args: string[], read = Deno.readTextFileSync) {
 
 export async function runCommand(args: string[], read = Deno.readTextFileSync) {
   const [command, catalog, input] = args;
+  if (command === "choose") {
+    if (args.length !== 4) throw new Error(usage);
+    return choose(
+      parsePolicy(JSON.parse(read(catalog))),
+      JSON.parse(read(input)),
+      args[3],
+    );
+  }
   if (command === "ask") {
     if (args.length !== 3 && args.length !== 4) throw new Error(usage);
     const book = parseRulebook(JSON.parse(read(catalog)));

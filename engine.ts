@@ -18,6 +18,7 @@ export interface Policy {
   fixed: Record<string, boolean>;
   facts: string[];
   rules: Rule[];
+  human_actor_fact?: string;
 }
 
 type Observation = Record<string, boolean | null>;
@@ -47,7 +48,7 @@ export interface Explanation {
   sufficient_for_allow: Record<string, boolean> | null;
 }
 
-function object(value: unknown, path: string): Record<string, unknown> {
+export function object(value: unknown, path: string): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${path} must be an object`);
   }
@@ -58,7 +59,7 @@ function object(value: unknown, path: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function fields(
+export function fields(
   value: unknown,
   required: string[],
   path: string,
@@ -78,7 +79,7 @@ function fields(
   return record;
 }
 
-function name(raw: unknown, path: string): string {
+export function name(raw: unknown, path: string): string {
   if (typeof raw !== "string" || !raw.trim()) {
     throw new Error(`${path} must be a non-empty string`);
   }
@@ -136,7 +137,9 @@ function parseRule(raw: unknown, names: Set<string>, path: string): Rule {
 }
 
 export function parsePolicy(raw: unknown): Policy {
-  const data = fields(raw, ["fixed", "facts", "rules"], "policy");
+  const data = fields(raw, ["fixed", "facts", "rules"], "policy", [
+    "human_actor_fact",
+  ]);
   const fixedEntries = Object.entries(object(data.fixed, "policy.fixed")).map(
     ([key, value]): [string, boolean] => {
       name(key, "fixed fact name");
@@ -167,7 +170,21 @@ export function parsePolicy(raw: unknown): Policy {
     return rule;
   });
   effectiveConditions(rules);
-  return { fixed: Object.fromEntries(fixedEntries), facts, rules };
+  const policy: Policy = {
+    fixed: Object.fromEntries(fixedEntries),
+    facts,
+    rules,
+  };
+  if (Object.hasOwn(data, "human_actor_fact")) {
+    const key = name(data.human_actor_fact, "policy.human_actor_fact");
+    if (!facts.includes(key)) {
+      throw new Error(
+        "policy.human_actor_fact must name a varying policy fact",
+      );
+    }
+    policy.human_actor_fact = key;
+  }
+  return policy;
 }
 
 export function holds(
@@ -255,10 +272,12 @@ export function evaluateComplete(policy: Policy, evidence: unknown): Witness {
   );
 }
 
+export const exhaustiveFactLimit = 8;
+
 function requireExhaustiveSize(policy: Policy) {
-  if (policy.facts.length > 8) {
+  if (policy.facts.length > exhaustiveFactLimit) {
     throw new Error(
-      "exhaustive analysis supports at most 8 varying facts; use symbolic analysis for larger policies",
+      `exhaustive analysis supports at most ${exhaustiveFactLimit} varying facts; use symbolic analysis for larger policies`,
     );
   }
 }
