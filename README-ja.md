@@ -23,6 +23,21 @@ deno install --global --no-prompt --allow-read --name ruler ./cli.ts
 ruler replay examples/policy.json examples/cases.json
 ```
 
+## 目的に合う案を選ぶ
+
+`choose POLICY.json PLANS.json GOAL_ID` は、ファイルに記載された候補を比較し、推奨案を出力します。各手順には `query` と同じ操作ポリシーの確認・禁止ルールが適用されます。実台帳から取り込んだファイルを使う場合は、確認ルールを含む `policy.json` を指定してください。
+
+```sh
+deno run --no-prompt --allow-read=examples cli.ts choose examples/choose-policy.json examples/choose-plans.json catalog-readable
+deno run --no-prompt --allow-read=examples cli.ts choose examples/choose-policy.json examples/choose-plans.json edition-certified
+```
+
+架空の2案はどちらも目録を読める状態にします。`catalog-readable` なら、人の介入が0回で済む閲覧用の案を推奨します。`edition-certified` を達成できるのは認証済みの版だけで、その公開には司書の承認が1回必要です。`plans` で推奨されたIDを見ると、達成見込みの根拠、介入回数、各手順の実行時に必要な承認と判定に使ったルールIDが分かります。
+
+候補ファイルには、目的のIDと説明、各案が目的を達成できる見込み（`met`）と根拠（`evidence`）、実行順に並べた手順を記録します。達成見込みは呼び出し側が提示します。各手順は実行者（`actor`）、操作（`action`）、判定に使う事実（`facts`）を持ちます。人が実行する手順は1回と数え、ポリシーが `ask` を返せば別に承認1回を加えます。許可に該当するルールがない場合も承認が必要です。禁止される手順がある案や目的を達成できない案は除外し、最少回数で同率の案はすべて返します。
+
+目的の達成見込みが未登録または `met: null` なら、達成できるかは未確定です。各手順でルールが参照する事実のうち、不明なものが8個以下なら全組み合わせを調べます。判定が一致すれば、その判定と、各組み合わせで決め手になったルールIDの一覧を返します。8個を超えるときはその手順の判定を保留します。未確定の案が同率最少になるか、さらに少ない回数で済む可能性があれば、`needs_evidence` を返します。回数は記載した手順と、それぞれに必要な実行時の承認を対象にします。
+
 ## 台帳に質問する
 
 ```sh

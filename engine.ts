@@ -47,7 +47,7 @@ export interface Explanation {
   sufficient_for_allow: Record<string, boolean> | null;
 }
 
-function object(value: unknown, path: string): Record<string, unknown> {
+export function object(value: unknown, path: string): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${path} must be an object`);
   }
@@ -58,7 +58,7 @@ function object(value: unknown, path: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function fields(
+export function fields(
   value: unknown,
   required: string[],
   path: string,
@@ -78,7 +78,7 @@ function fields(
   return record;
 }
 
-function name(raw: unknown, path: string): string {
+export function name(raw: unknown, path: string): string {
   if (typeof raw !== "string" || !raw.trim()) {
     throw new Error(`${path} must be a non-empty string`);
   }
@@ -255,10 +255,12 @@ export function evaluateComplete(policy: Policy, evidence: unknown): Witness {
   );
 }
 
+export const exhaustiveFactLimit = 8;
+
 function requireExhaustiveSize(policy: Policy) {
-  if (policy.facts.length > 8) {
+  if (policy.facts.length > exhaustiveFactLimit) {
     throw new Error(
-      "exhaustive analysis supports at most 8 varying facts; use symbolic analysis for larger policies",
+      `exhaustive analysis supports at most ${exhaustiveFactLimit} varying facts; use symbolic analysis for larger policies`,
     );
   }
 }

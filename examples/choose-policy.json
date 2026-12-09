@@ -1,0 +1,17 @@
+{
+  "fixed": {},
+  "facts": ["certified_edition", "embargoed"],
+  "rules": [
+    {
+      "id": "desk-access",
+      "effect": "allow",
+      "when": { "not": "certified_edition" }
+    },
+    {
+      "id": "curator-signoff",
+      "effect": "confirm",
+      "when": "certified_edition"
+    },
+    { "id": "catalog-embargo", "effect": "deny", "when": "embargoed" }
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "goals": {
+    "catalog-readable": "Readers can open the catalog at the library desk.",
+    "edition-certified": "The library has released a curator-certified edition."
+  },
+  "plans": [
+    {
+      "id": "desk-copy",
+      "outcomes": {
+        "catalog-readable": {
+          "met": true,
+          "evidence": "The desk display check opens the working copy."
+        },
+        "edition-certified": {
+          "met": false,
+          "evidence": "The working copy has no certification record."
+        }
+      },
+      "steps": [
+        {
+          "id": "display",
+          "action": "Place the working copy on the desk display.",
+          "actor": "agent",
+          "facts": { "certified_edition": false, "embargoed": false }
+        }
+      ]
+    },
+    {
+      "id": "signed-edition",
+      "outcomes": {
+        "catalog-readable": {
+          "met": true,
+          "evidence": "The desk display check opens the released edition."
+        },
+        "edition-certified": {
+          "met": true,
+          "evidence": "The release procedure records the curator's signoff on the edition."
+        }
+      },
+      "steps": [
+        {
+          "id": "release",
+          "action": "Release the certified edition to the library desk.",
+          "actor": "agent",
+          "facts": { "certified_edition": true, "embargoed": false }
+        }
+      ]
+    }
+  ]
+}
