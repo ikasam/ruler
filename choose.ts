@@ -55,7 +55,7 @@ function assessOperation(
     };
   }
   const projected = {
-    ...policy,
+    rules: policy.rules,
     fixed: { ...policy.fixed, ...observed },
     facts: varying,
   };
@@ -94,7 +94,20 @@ function evaluateStep(
   if (actor !== "agent" && actor !== "human") {
     throw new Error(`${path}.actor must be agent or human`);
   }
-  const observed = knownFacts(policy, step.facts);
+  let observed = knownFacts(policy, step.facts);
+  const humanActorFact = policy.human_actor_fact;
+  if (humanActorFact !== undefined) {
+    const isHuman = actor === "human";
+    if (
+      Object.hasOwn(observed, humanActorFact) &&
+      observed[humanActorFact] !== isHuman
+    ) {
+      throw new Error(
+        `${path}.facts.${humanActorFact} contradicts the step actor`,
+      );
+    }
+    observed = { ...observed, [humanActorFact]: isHuman };
+  }
   const missing = policy.facts.filter((key) => !Object.hasOwn(observed, key));
   const assessment = assessOperation(policy, observed, missing);
   const verdict = assessment.verdict;
@@ -205,7 +218,14 @@ export function choose(policy: Policy, raw: unknown, goalId: string) {
   }
   const ids = new Set<string>();
   const plans = input.plans.map((raw, i) =>
-    evaluatePlan(policy, raw, ids, goals, goalId, `choice.plans[${i}]`)
+    evaluatePlan(
+      policy,
+      raw,
+      ids,
+      goals,
+      goalId,
+      `choice.plans[${i}]`,
+    )
   );
   plans.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const eligible = plans.filter((p) => p.eligibility === "eligible");
@@ -236,6 +256,7 @@ export function choose(policy: Policy, raw: unknown, goalId: string) {
   }
   return {
     goal: { id: goalId, description },
+    objective: "minimize_human_interventions",
     status,
     recommended,
     reason,

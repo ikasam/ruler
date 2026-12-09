@@ -1,48 +1,56 @@
 {
   "goals": {
-    "catalog-readable": "Readers can open the catalog at the library desk.",
-    "edition-certified": "The library has released a curator-certified edition."
+    "service-healthy": "The service passes its health check.",
+    "updated-kernel-running": "The running kernel matches the staged update."
   },
   "plans": [
     {
-      "id": "desk-copy",
+      "id": "restart-service",
       "outcomes": {
-        "catalog-readable": {
+        "service-healthy": {
           "met": true,
-          "evidence": "The desk display check opens the working copy."
+          "evidence": "Scenario: restarting the service restores its health check."
         },
-        "edition-certified": {
+        "updated-kernel-running": {
           "met": false,
-          "evidence": "The working copy has no certification record."
+          "evidence": "The running kernel is older than the staged update. Restarting the service keeps that kernel running."
         }
       },
       "steps": [
         {
-          "id": "display",
-          "action": "Place the working copy on the desk display.",
+          "id": "service-restart",
+          "action": "Restart the service.",
           "actor": "agent",
-          "facts": { "certified_edition": false, "embargoed": false }
+          "facts": {
+            "service_restart": true,
+            "host_reboot": false,
+            "extra_approval": false
+          }
         }
       ]
     },
     {
-      "id": "signed-edition",
+      "id": "reboot-host",
       "outcomes": {
-        "catalog-readable": {
+        "service-healthy": {
           "met": true,
-          "evidence": "The desk display check opens the released edition."
+          "evidence": "Scenario: the service starts on boot and passes its health check."
         },
-        "edition-certified": {
+        "updated-kernel-running": {
           "met": true,
-          "evidence": "The release procedure records the curator's signoff on the edition."
+          "evidence": "Scenario: the compatible update is staged and selected for the next boot. After a successful reboot, verify the running version against it."
         }
       },
       "steps": [
         {
-          "id": "release",
-          "action": "Release the certified edition to the library desk.",
-          "actor": "agent",
-          "facts": { "certified_edition": true, "embargoed": false }
+          "id": "host-restart",
+          "action": "Reboot the host.",
+          "actor": "human",
+          "facts": {
+            "service_restart": false,
+            "host_reboot": true,
+            "extra_approval": false
+          }
         }
       ]
     }

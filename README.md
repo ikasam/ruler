@@ -28,11 +28,13 @@ ruler replay examples/policy.json examples/cases.json
 `choose POLICY.json PLANS.json GOAL_ID` compares the plans on file and prints a recommendation. It reads the same operation policy used by `query`, including any confirmation or prohibition rules. With an imported ledger, use its guarded `policy.json`.
 
 ```sh
-deno run --no-prompt --allow-read=examples cli.ts choose examples/choose-policy.json examples/choose-plans.json catalog-readable
-deno run --no-prompt --allow-read=examples cli.ts choose examples/choose-policy.json examples/choose-plans.json edition-certified
+deno run --no-prompt --allow-read=examples cli.ts choose examples/choose-policy.json examples/choose-plans.json service-healthy
+deno run --no-prompt --allow-read=examples cli.ts choose examples/choose-policy.json examples/choose-plans.json updated-kernel-running
 ```
 
-Both fictional plans make a catalog readable. The desk copy wins for `catalog-readable` with zero human interventions. Only the signed edition meets `edition-certified`. Publishing it requires one curator approval. Look up the selected IDs in `plans` to see the outcome evidence, intervention count and each step's execution approval and decisive rule IDs. A recommendation can still require approval at execution.
+One objective of Ruler is to minimize the human interventions needed to achieve the requested outcome. In this public operating example, only a human can reboot the machine that runs the agent. If restarting the service will restore a healthy response, `restart-service` achieves `service-healthy` with zero interventions. If the host must run an already staged kernel selected for its next boot, only `reboot-host` achieves `updated-kernel-running`. It takes one human operation. In the example, the policy permits that operator to reboot without a separate approval.
+
+The policy's optional `human_actor_fact` names a varying fact that `choose` derives from each step's `actor`. This lets the policy prohibit an agent from performing a human-only operation. A conflicting fact in the plan is an input error. Look up the recommended IDs in `plans` for the outcome evidence, actor, execution approval and decisive rule IDs. `choose` reads the supplied facts and forecasts. A live executor must establish the actual operation, actor and current approvals before acting.
 
 The plans file declares named goals, a forecast for each plan's outcome (`met` and its supporting `evidence`), and ordered steps with an `actor`, `action` and policy `facts`. The caller supplies these forecasts. A human-performed step counts as one intervention. A policy verdict of `ask` adds one separate approval for that step, including when no permission matches. A `deny` anywhere in the plan or a known unmet goal excludes the plan. The result lists every minimum-cost plan when several tie.
 

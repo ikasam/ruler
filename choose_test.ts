@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import { runCommand } from "./cli.ts";
 import { choose } from "./choose.ts";
 import { parsePolicy } from "./engine.ts";
-import catalog from "./examples/choose-plans.json" with { type: "json" };
+import scenario from "./examples/choose-plans.json" with { type: "json" };
 import policy from "./examples/choose-policy.json" with { type: "json" };
 
-async function chooseGoal(goal: string, plans: unknown = catalog) {
-  const files = new Map([["policy", policy], ["plans", plans]]);
+async function chooseGoal(
+  goal: string,
+  plans: unknown = scenario,
+  rules: unknown = policy,
+) {
+  const files = new Map([["policy", rules], ["plans", plans]]);
   const result = await runCommand(
     ["choose", "policy", "plans", goal],
     (path) => {
@@ -18,128 +22,169 @@ async function chooseGoal(goal: string, plans: unknown = catalog) {
   return result;
 }
 
-Deno.test("readable catalog: both plans meet the goal and the desk copy needs zero interventions", async () => {
-  const result = await chooseGoal("catalog-readable");
-  assert.equal(result.goal.id, "catalog-readable");
+Deno.test("service health: both plans reach the goal, and an agent can restart the service with zero interventions", async () => {
+  const result = await chooseGoal("service-healthy");
+  assert.equal(result.objective, "minimize_human_interventions");
+  assert.equal(result.goal.id, "service-healthy");
   assert.equal(result.status, "recommended");
-  assert.deepEqual(result.recommended, ["desk-copy"]);
-  const desk = result.plans.find((p) => p.id === "desk-copy")!;
-  const signed = result.plans.find((p) => p.id === "signed-edition")!;
-  assert.deepEqual([desk.eligibility, signed.eligibility], [
+  assert.deepEqual(result.recommended, ["restart-service"]);
+  const service = result.plans.find((p) => p.id === "restart-service")!;
+  const host = result.plans.find((p) => p.id === "reboot-host")!;
+  assert.deepEqual([service.eligibility, host.eligibility], [
     "eligible",
     "eligible",
   ]);
-  assert.deepEqual([desk.interventions, signed.interventions], [0, 1]);
+  assert.deepEqual([service.interventions, host.interventions], [0, 1]);
   assert.match(result.reason, /minimum of 0/);
-  assert(desk.reasons.includes("goal_met"));
-  assert.equal(desk.outcome.met, true);
-  assert.equal(
-    desk.outcome.evidence,
-    "The desk display check opens the working copy.",
-  );
-  assert.equal(desk.steps[0].verdict, "allow");
-  assert.equal(desk.steps[0].approval, "not_required");
-  assert.deepEqual(desk.steps[0].decisive_rules, ["desk-access"]);
+  assert(service.reasons.includes("goal_met"));
+  assert.deepEqual(service.outcome, {
+    met: true,
+    evidence: "Scenario: restarting the service restores its health check.",
+  });
+  assert.equal(service.steps[0].actor, "agent");
+  assert.equal(service.steps[0].facts.human_operator, false);
+  assert.equal(service.steps[0].verdict, "allow");
+  assert.equal(service.steps[0].approval, "not_required");
+  assert.deepEqual(service.steps[0].decisive_rules, [
+    "service-restart-permitted",
+  ]);
 });
 
-Deno.test("certified edition: the desk copy misses the goal and release requires one human signoff", async () => {
-  const result = await chooseGoal("edition-certified");
+Deno.test("updated kernel: a service restart cannot meet the goal, and rebooting the host requires a human", async () => {
+  const result = await chooseGoal("updated-kernel-running");
   assert.equal(result.status, "recommended");
-  assert.deepEqual(result.recommended, ["signed-edition"]);
-  const desk = result.plans.find((p) => p.id === "desk-copy")!;
-  const signed = result.plans.find((p) => p.id === "signed-edition")!;
-  assert.equal(desk.eligibility, "excluded");
-  assert(desk.reasons.includes("goal_not_met"));
-  assert.deepEqual(desk.outcome, {
+  assert.deepEqual(result.recommended, ["reboot-host"]);
+  const service = result.plans.find((p) => p.id === "restart-service")!;
+  const host = result.plans.find((p) => p.id === "reboot-host")!;
+  assert.equal(service.eligibility, "excluded");
+  assert(service.reasons.includes("goal_not_met"));
+  assert.deepEqual(service.outcome, {
     met: false,
-    evidence: "The working copy has no certification record.",
+    evidence:
+      "The running kernel is older than the staged update. Restarting the service keeps that kernel running.",
   });
-  assert.equal(signed.eligibility, "eligible");
-  assert.equal(signed.interventions, 1);
+  assert.equal(host.eligibility, "eligible");
+  assert.equal(host.interventions, 1);
   assert.match(result.reason, /minimum of 1/);
-  assert.deepEqual(signed.outcome, {
+  assert.deepEqual(host.outcome, {
     met: true,
     evidence:
-      "The release procedure records the curator's signoff on the edition.",
+      "Scenario: the compatible update is staged and selected for the next boot. After a successful reboot, verify the running version against it.",
   });
-  assert.equal(
-    signed.steps[0].action,
-    "Release the certified edition to the library desk.",
-  );
-  assert.equal(signed.steps[0].verdict, "ask");
-  assert.equal(signed.steps[0].approval, "required");
-  assert.equal(signed.steps[0].approval_reason, "confirmation_rule");
-  assert.deepEqual(signed.steps[0].decisive_rules, ["curator-signoff"]);
+  const reboot = host.steps[0];
+  assert.equal(reboot.action, "Reboot the host.");
+  assert.equal(reboot.actor, "human");
+  assert.equal(reboot.facts.human_operator, true);
+  assert.equal(reboot.verdict, "allow");
+  assert.equal(reboot.approval, "not_required");
+  assert.deepEqual(reboot.decisive_rules, ["human-operated-host-reboot"]);
 });
 
-Deno.test("an embargo disqualifies the cheaper plan and no plan wins if both are prohibited", async () => {
-  const input = structuredClone(catalog);
-  input.plans[0].steps[0].facts.embargoed = true;
-  const one = await chooseGoal("catalog-readable", input);
-  assert.deepEqual(one.recommended, ["signed-edition"]);
-  const desk = one.plans.find((p) => p.id === "desk-copy")!;
-  assert.equal(desk.eligibility, "excluded");
-  assert.equal(desk.steps[0].approval, "prohibited");
-  assert.deepEqual(desk.steps[0].decisive_rules, ["catalog-embargo"]);
-  input.plans[1].steps[0].facts.embargoed = true;
-  const none = await chooseGoal("catalog-readable", input);
-  assert.equal(none.status, "no_eligible_plan");
-  assert.deepEqual(none.recommended, []);
+Deno.test("an agent cannot reboot the host even under a broad allow or with inconsistent actor evidence", async () => {
+  const input = structuredClone(scenario);
+  const reboot = input.plans[1].steps[0];
+  reboot.actor = "agent";
+  const broad = {
+    ...policy,
+    rules: [...policy.rules, {
+      id: "maintenance",
+      effect: "allow",
+      when: true,
+    }],
+  };
+  const result = await chooseGoal("updated-kernel-running", input, broad);
+  assert.equal(result.status, "no_eligible_plan");
+  assert.deepEqual(result.recommended, []);
+  const host = result.plans.find((p) => p.id === "reboot-host")!;
+  assert.equal(host.eligibility, "excluded");
+  assert.equal(host.steps[0].verdict, "deny");
+  assert.equal(host.steps[0].approval, "prohibited");
+  assert.deepEqual(host.steps[0].decisive_rules, ["human-only-host-reboot"]);
+  const inconsistent = {
+    ...reboot,
+    facts: { ...reboot.facts, human_operator: true },
+  };
+  await assert.rejects(() =>
+    chooseGoal("updated-kernel-running", {
+      ...scenario,
+      plans: [{ ...scenario.plans[1], steps: [inconsistent] }],
+    }), /contradicts.*actor/);
 });
 
-Deno.test("unknown evidence for a potentially cheaper plan leaves the decision open", async () => {
-  const desk = catalog.plans[0];
+Deno.test("unknown operation evidence for a potentially cheaper plan leaves the decision open", async () => {
+  const service = scenario.plans[0];
   const step = {
-    ...desk.steps[0],
-    facts: { certified_edition: false, embargoed: null },
+    ...service.steps[0],
+    facts: { ...service.steps[0].facts, host_reboot: null },
   };
-  const input = {
-    ...catalog,
-    plans: [{ ...desk, steps: [step] }, catalog.plans[1]],
-  };
-  const result = await chooseGoal("catalog-readable", input);
+  const result = await chooseGoal("service-healthy", {
+    ...scenario,
+    plans: [{ ...service, steps: [step] }, scenario.plans[1]],
+  });
   assert.equal(result.status, "needs_evidence");
   assert.deepEqual(result.recommended, []);
-  const pending = result.plans.find((p) => p.id === "desk-copy")!;
+  const pending = result.plans.find((p) => p.id === "restart-service")!;
   assert.equal(pending.steps[0].approval, "unknown");
-  assert.deepEqual(pending.steps[0].missing_facts, ["embargoed"]);
+  assert.deepEqual(pending.steps[0].missing_facts, ["host_reboot"]);
 });
 
-Deno.test("manual work and approval are distinct episodes; reversing tied plans preserves the recommendation", async () => {
-  const input = structuredClone(catalog);
-  input.plans[0].steps[0].actor = "human";
-  const tied = await chooseGoal("catalog-readable", input);
+Deno.test("an additional signoff is a separate episode from the human reboot", async () => {
+  const input = structuredClone(scenario);
+  input.plans[0].steps[0].facts.extra_approval = true;
+  const tied = await chooseGoal("service-healthy", input);
   assert.equal(tied.status, "tie");
-  assert.deepEqual(tied.recommended, ["desk-copy", "signed-edition"]);
+  assert.deepEqual(tied.recommended, ["reboot-host", "restart-service"]);
   input.plans.reverse();
   assert.deepEqual(
-    (await chooseGoal("catalog-readable", input)).recommended,
+    (await chooseGoal("service-healthy", input)).recommended,
     tied.recommended,
   );
-  input.plans[0].steps[0].actor = "human";
-  const manual = await chooseGoal("edition-certified", input);
-  assert.deepEqual(manual.recommended, ["signed-edition"]);
-  assert.equal(
-    manual.plans.find((p) => p.id === "signed-edition")!.interventions,
-    2,
-  );
+  input.plans[0].steps[0].facts.extra_approval = true;
+  const approved = await chooseGoal("updated-kernel-running", input);
+  assert.deepEqual(approved.recommended, ["reboot-host"]);
+  const host = approved.plans.find((p) => p.id === "reboot-host")!;
+  assert.equal(host.interventions, 2);
+  assert.equal(host.steps[0].actor, "human");
+  assert.equal(host.steps[0].approval, "required");
+  assert.equal(host.steps[0].approval_reason, "confirmation_rule");
+  assert.deepEqual(host.steps[0].decisive_rules, ["operations-signoff"]);
 });
 
-Deno.test("a known embargo rejects a plan even when other policy facts are missing", () => {
-  const [desk, signed] = catalog.plans;
-  const result = choose(parsePolicy(policy), {
-    ...catalog,
-    plans: [
-      { ...desk, steps: [{ ...desk.steps[0], facts: { embargoed: true } }] },
-      signed,
-    ],
-  }, "catalog-readable");
-  assert.deepEqual(result.recommended, ["signed-edition"]);
-  const blocked = result.plans[0].steps[0];
+Deno.test("a known human-only prohibition rejects an agent reboot even when approval facts are missing", async () => {
+  const [service, host] = scenario.plans;
+  const attempted = {
+    ...host.steps[0],
+    actor: "agent",
+    facts: { service_restart: false, host_reboot: true },
+  };
+  const result = await chooseGoal("service-healthy", {
+    ...scenario,
+    plans: [service, { ...host, steps: [attempted] }],
+  });
+  assert.deepEqual(result.recommended, ["restart-service"]);
+  const blocked = result.plans.find((p) => p.id === "reboot-host")!.steps[0];
   assert.equal(blocked.verdict, "deny");
   assert.equal(blocked.verdict_basis, "every_completion");
-  assert.deepEqual(blocked.missing_facts, ["certified_edition"]);
-  assert.deepEqual(blocked.decisive_rules, ["catalog-embargo"]);
+  assert.deepEqual(blocked.missing_facts, ["extra_approval"]);
+  assert.deepEqual(blocked.decisive_rules, ["human-only-host-reboot"]);
+});
+
+Deno.test("an unrecognized maintenance operation requires confirmation", async () => {
+  const service = scenario.plans[0];
+  const step = {
+    ...service.steps[0],
+    id: "restore",
+    action: "Restore a service snapshot.",
+    facts: { ...service.steps[0].facts, service_restart: false },
+  };
+  const result = await chooseGoal("service-healthy", {
+    ...scenario,
+    plans: [{ ...service, steps: [step] }],
+  });
+  const assessed = result.plans[0].steps[0];
+  assert.equal(assessed.approval, "required");
+  assert.equal(assessed.approval_reason, "no_effective_permission");
+  assert.deepEqual(assessed.decisive_rules, []);
 });
 
 Deno.test("a mandatory approval can be settled while its justification varies", () => {

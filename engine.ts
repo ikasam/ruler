@@ -18,6 +18,7 @@ export interface Policy {
   fixed: Record<string, boolean>;
   facts: string[];
   rules: Rule[];
+  human_actor_fact?: string;
 }
 
 type Observation = Record<string, boolean | null>;
@@ -136,7 +137,9 @@ function parseRule(raw: unknown, names: Set<string>, path: string): Rule {
 }
 
 export function parsePolicy(raw: unknown): Policy {
-  const data = fields(raw, ["fixed", "facts", "rules"], "policy");
+  const data = fields(raw, ["fixed", "facts", "rules"], "policy", [
+    "human_actor_fact",
+  ]);
   const fixedEntries = Object.entries(object(data.fixed, "policy.fixed")).map(
     ([key, value]): [string, boolean] => {
       name(key, "fixed fact name");
@@ -167,7 +170,21 @@ export function parsePolicy(raw: unknown): Policy {
     return rule;
   });
   effectiveConditions(rules);
-  return { fixed: Object.fromEntries(fixedEntries), facts, rules };
+  const policy: Policy = {
+    fixed: Object.fromEntries(fixedEntries),
+    facts,
+    rules,
+  };
+  if (Object.hasOwn(data, "human_actor_fact")) {
+    const key = name(data.human_actor_fact, "policy.human_actor_fact");
+    if (!facts.includes(key)) {
+      throw new Error(
+        "policy.human_actor_fact must name a varying policy fact",
+      );
+    }
+    policy.human_actor_fact = key;
+  }
+  return policy;
 }
 
 export function holds(

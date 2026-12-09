@@ -1,17 +1,32 @@
 {
   "fixed": {},
-  "facts": ["certified_edition", "embargoed"],
+  "human_actor_fact": "human_operator",
+  "facts": [
+    "service_restart",
+    "host_reboot",
+    "human_operator",
+    "extra_approval"
+  ],
   "rules": [
     {
-      "id": "desk-access",
+      "id": "service-restart-permitted",
       "effect": "allow",
-      "when": { "not": "certified_edition" }
+      "when": { "all": ["service_restart", { "not": "host_reboot" }] }
     },
     {
-      "id": "curator-signoff",
-      "effect": "confirm",
-      "when": "certified_edition"
+      "id": "human-operated-host-reboot",
+      "effect": "allow",
+      "when": { "all": ["host_reboot", "human_operator"] }
     },
-    { "id": "catalog-embargo", "effect": "deny", "when": "embargoed" }
+    {
+      "id": "human-only-host-reboot",
+      "effect": "deny",
+      "when": { "all": ["host_reboot", { "not": "human_operator" }] }
+    },
+    {
+      "id": "operations-signoff",
+      "effect": "confirm",
+      "when": "extra_approval"
+    }
   ]
 }
