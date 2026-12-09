@@ -20,10 +20,14 @@ jobs:
       - run: 'python3 -m pip install --only-binary=:all: --no-deps z3-solver==4.15.4.0'
       - run: z3 -version
       - run: deno test --no-prompt --allow-run=z3
-      - name: Compare service recovery and host restart with read-only access
+      - name: Verify service recovery and host restart through the CLI
+        shell: bash
         run: |
-          deno run --no-prompt --allow-read=examples cli.ts choose examples/choose-policy.json examples/choose-plans.json service-healthy
-          deno run --no-prompt --allow-read=examples cli.ts choose examples/choose-policy.json examples/choose-plans.json updated-kernel-running
+          choose() {
+            deno run --no-prompt --allow-read=examples --allow-run=z3 cli.ts choose examples/choose-policy.json examples/choose-plans.json "$1"
+          }
+          choose service-healthy | jq -e '.recommended == ["restart-service"] and any(.plans[]; .id == "restart-service" and .interventions == 0 and .outcome.met == true)'
+          choose updated-kernel-running | jq -e '.recommended == ["reboot-host"] and any(.plans[]; .id == "reboot-host" and .interventions == 1 and .outcome.met == true) and any(.plans[]; .id == "restart-service" and .outcome.met == false)'
       - run: deno run --no-prompt --allow-read=examples cli.ts diff examples/policy.json examples/update.json
       - run: deno run --no-prompt --allow-read=examples cli.ts replay examples/policy.json examples/cases.json
       - run: deno run --no-prompt --allow-read=examples --allow-run=z3 cli.ts query examples/policy.json examples/evidence.json

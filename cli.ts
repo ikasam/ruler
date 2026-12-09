@@ -18,6 +18,7 @@ const usage = `Read-only rule comparison and evidence replay
   cli.ts overlaps POLICY.json EVIDENCE.json
   cli.ts ask RULEBOOK.json "QUESTION" [CONTEXT.json]
   cli.ts choose POLICY.json PLANS.json GOAL_ID
+choose requires z3 on PATH and Deno permission --allow-run=z3.
 The result is written to standard output as JSON.`;
 
 function object(value: unknown): value is Record<string, unknown> {

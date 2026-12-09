@@ -1,80 +1,63 @@
 import {
-  decide,
-  evaluateComplete,
-  exhaustiveFactLimit,
+  completeVerdicts,
   fields,
-  type Formula,
   knownFacts,
   name,
   object,
   type Policy,
 } from "./engine.ts";
+import { deriveOutcome, parseStateModel, type StateModel } from "./state.ts";
+import { symbolicDecide } from "./symbolic.ts";
 
-interface Outcome {
+interface Forecast {
   met: boolean | null;
   evidence: string | null;
+  source?: never;
 }
 
 type Eligibility = "eligible" | "excluded" | "unknown";
-type Status = "recommended" | "tie" | "needs_evidence" | "no_eligible_plan";
+type Status =
+  | "recommended"
+  | "tie"
+  | "needs_evidence"
+  | "inconclusive"
+  | "no_eligible_plan";
 
-function referencedFacts(policy: Policy) {
-  const names = new Set<string>();
-  function visit(term: Formula) {
-    if (typeof term === "string") names.add(term);
-    else if (typeof term === "object") {
-      if ("not" in term) visit(term.not);
-      else ("all" in term ? term.all : term.any).forEach(visit);
-    }
-  }
-  for (const rule of policy.rules) visit(rule.when);
-  return names;
-}
-
-function assessOperation(
+async function assessOperation(
   policy: Policy,
   observed: Record<string, boolean>,
   missing: string[],
 ) {
-  if (!missing.length) {
-    const result = evaluateComplete(policy, observed);
-    return {
-      verdict: result.verdict,
-      possible_verdicts: [result.verdict],
-      rules: result.decisive_rules,
-      basis: "complete_evidence" as const,
-    };
-  }
-  // An unreferenced fact cannot affect any rule, including override conditions.
-  const referenced = referencedFacts(policy);
-  const varying = missing.filter((key) => referenced.has(key));
-  if (varying.length > exhaustiveFactLimit) {
-    return {
-      verdict: "unknown" as const,
-      possible_verdicts: null,
-      rules: [],
-      basis: "exhaustive_limit" as const,
-    };
-  }
-  const projected = {
-    rules: policy.rules,
-    fixed: { ...policy.fixed, ...observed },
-    facts: varying,
+  const result = await symbolicDecide(policy, observed, true);
+  const solver_status = {
+    allow: result.allow.status,
+    ask: result.ask.status,
+    deny: result.deny.status,
   };
-  const result = decide(projected, {});
-  if (result.verdict === "ask_missing_evidence") {
-    return {
-      verdict: "unknown" as const,
-      possible_verdicts: result.witnesses.map((world) => world.verdict),
-      rules: [],
-      basis: "different_completions" as const,
-    };
-  }
+  const inconclusive = result.verdict === "inconclusive";
+  const possible = inconclusive
+    ? null
+    : completeVerdicts.filter((v) => solver_status[v] === "sat");
+  const unresolved = inconclusive || result.verdict === "ask_missing_evidence";
+  const basis = inconclusive
+    ? "solver_inconclusive"
+    : unresolved
+    ? "different_completions"
+    : missing.length
+    ? "every_completion"
+    : "complete_evidence";
   return {
-    verdict: result.verdict,
-    possible_verdicts: [result.verdict],
-    rules: result.rules,
-    basis: "every_completion" as const,
+    verdict: result.verdict === "inconclusive" ||
+        result.verdict === "ask_missing_evidence"
+      ? "unknown" as const
+      : result.verdict,
+    possible_verdicts: possible,
+    rules: "decisive_rules" in result ? result.decisive_rules : [],
+    rules_complete: "decisive_rules_complete" in result
+      ? result.decisive_rules_complete
+      : null,
+    basis,
+    solver_status,
   };
 }
 
@@ -85,20 +68,36 @@ function uniqueId(raw: unknown, seen: Set<string>, path: string): string {
   return id;
 }
 
-function evaluateStep(
+async function evaluateStep(
   policy: Policy,
   raw: unknown,
   ids: Set<string>,
   path: string,
+  model?: StateModel,
 ) {
-  const step = fields(raw, ["id", "action", "actor", "facts"], path);
+  const step = model
+    ? fields(raw, ["id", "action", "actor"], path, ["facts"])
+    : fields(raw, ["id", "action", "actor", "facts"], path);
   const id = uniqueId(step.id, ids, path + ".id");
   const action = name(step.action, path + ".action");
   const actor = step.actor;
   if (actor !== "agent" && actor !== "human") {
     throw new Error(`${path}.actor must be agent or human`);
   }
-  let observed = knownFacts(policy, step.facts);
+  let observed = knownFacts(policy, "facts" in step ? step.facts : {});
+  if (model) {
+    const operation = model.operations.get(action);
+    if (!operation) {
+      throw new Error(`${path}.action: unknown operation ${action}`);
+    }
+    const bound = knownFacts(policy, operation.facts);
+    for (const [key, value] of Object.entries(bound)) {
+      if (Object.hasOwn(observed, key) && observed[key] !== value) {
+        throw new Error(`${path}.facts.${key} contradicts operation ${action}`);
+      }
+    }
+    observed = { ...observed, ...bound };
+  }
   const humanActorFact = policy.human_actor_fact;
   if (humanActorFact !== undefined) {
     const isHuman = actor === "human";
@@ -113,7 +112,7 @@ function evaluateStep(
     observed = { ...observed, [humanActorFact]: isHuman };
   }
   const missing = policy.facts.filter((key) => !Object.hasOwn(observed, key));
-  const assessment = assessOperation(policy, observed, missing);
+  const assessment = await assessOperation(policy, observed, missing);
   const verdict = assessment.verdict;
   const approvals = {
     allow: "not_required",
@@ -123,8 +122,11 @@ function evaluateStep(
   } as const;
   let approvalReason = null;
   if (verdict === "ask") {
-    if (!assessment.rules.length) approvalReason = "no_effective_permission";
-    else if (assessment.basis === "every_completion") {
+    if (assessment.rules_complete === false) {
+      approvalReason = "required_in_every_completion";
+    } else if (!assessment.rules.length) {
+      approvalReason = "no_effective_permission";
+    } else if (assessment.basis === "every_completion") {
       approvalReason = "required_in_every_completion";
     } else approvalReason = "confirmation_rule";
   }
@@ -137,26 +139,24 @@ function evaluateStep(
     approval: approvals[verdict],
     approval_reason: approvalReason,
     verdict_basis: assessment.basis,
+    solver_status: assessment.solver_status,
+    decisive_rules_complete: assessment.rules_complete,
     decisive_rules: assessment.rules,
     missing_facts: missing,
     facts: { ...policy.fixed, ...observed },
   };
 }
 
-function evaluatePlan(
-  policy: Policy,
+function forecast(
   raw: unknown,
-  ids: Set<string>,
-  goals: Map<string, string>,
+  goals: ReadonlyMap<string, string>,
   goalId: string,
   path: string,
-) {
-  const plan = fields(raw, ["id", "outcomes", "steps"], path);
-  const id = uniqueId(plan.id, ids, path + ".id");
-  let outcome: Outcome = { met: null, evidence: null };
+): Forecast {
+  let outcome: Forecast = { met: null, evidence: null };
   for (
     const [key, value] of Object.entries(
-      object(plan.outcomes, path + ".outcomes"),
+      object(raw, path + ".outcomes"),
     )
   ) {
     if (!goals.has(key)) {
@@ -170,21 +170,57 @@ function evaluatePlan(
     const evidence = name(entry.evidence, at + ".evidence");
     if (key === goalId) outcome = { met: entry.met, evidence };
   }
-  if (!Array.isArray(plan.steps) || !plan.steps.length) {
+  return outcome;
+}
+
+async function evaluatePlan(
+  policy: Policy,
+  raw: unknown,
+  ids: Set<string>,
+  goals: ReadonlyMap<string, string>,
+  goalId: string,
+  path: string,
+  model?: StateModel,
+) {
+  const plan = fields(
+    raw,
+    model ? ["id", "steps"] : ["id", "outcomes", "steps"],
+    path,
+  );
+  const id = uniqueId(plan.id, ids, path + ".id");
+  if (!Array.isArray(plan.steps)) {
+    throw new Error(`${path}.steps must be an array`);
+  }
+  if (!model && !plan.steps.length) {
     throw new Error(`${path}.steps must be a nonempty array`);
   }
   const stepIds = new Set<string>();
-  const steps = plan.steps.map((step, i) =>
-    evaluateStep(policy, step, stepIds, `${path}.steps[${i}]`)
-  );
+  const steps = [];
+  for (const [i, step] of plan.steps.entries()) {
+    steps.push(
+      await evaluateStep(policy, step, stepIds, `${path}.steps[${i}]`, model),
+    );
+  }
+  const outcome: Forecast | Awaited<ReturnType<typeof deriveOutcome>> = model
+    ? await deriveOutcome(model, goalId, steps.map((step) => step.action))
+    : forecast(plan.outcomes, goals, goalId, path);
   const reasons: string[] = [];
   if (outcome.met === false) reasons.push("goal_not_met");
   if (steps.some((step) => step.verdict === "deny")) {
     reasons.push("prohibited_step");
   }
   let eligibility: Eligibility = reasons.length ? "excluded" : "eligible";
-  if (outcome.met === null) reasons.push("goal_evidence_missing");
-  if (steps.some((step) => step.verdict === "unknown")) {
+  if (outcome.met === null) {
+    reasons.push(
+      "status" in outcome && outcome.status === "solver_unknown"
+        ? "goal_solver_inconclusive"
+        : "goal_evidence_missing",
+    );
+  }
+  if (steps.some((step) => step.verdict_basis === "solver_inconclusive")) {
+    reasons.push("policy_solver_inconclusive");
+  }
+  if (steps.some((step) => step.verdict_basis === "different_completions")) {
     reasons.push("policy_evidence_missing");
   }
   if (eligibility === "eligible" && reasons.length) eligibility = "unknown";
@@ -195,8 +231,8 @@ function evaluatePlan(
   // If every executable completion asks, its approval is a lower bound even
   // when other completions would prohibit the step entirely.
   const approvals =
-    steps.filter(({ possible_verdicts }) =>
-      possible_verdicts?.includes("ask") && !possible_verdicts.includes("allow")
+    steps.filter(({ solver_status }) =>
+      solver_status.allow === "unsat" && solver_status.ask !== "unsat"
     ).length;
   const minimum = manual + approvals;
   return {
@@ -210,16 +246,26 @@ function evaluatePlan(
   };
 }
 
-/** Compare declared plans for one shared goal. This only assesses their supplied evidence. */
-export function choose(policy: Policy, raw: unknown, goalId: string) {
-  const input = fields(raw, ["goals", "plans"], "choice");
+/** Compare submitted plans for one shared goal without executing any step. */
+export async function choose(policy: Policy, raw: unknown, goalId: string) {
+  const input = fields(raw, ["goals", "plans"], "choice", [
+    "initial_state",
+    "operations",
+  ]);
+  const model = "initial_state" in input || "operations" in input
+    ? parseStateModel(input, policy)
+    : undefined;
   const goals = new Map<string, string>();
-  for (
-    const [key, description] of Object.entries(
-      object(input.goals, "choice.goals"),
-    )
-  ) {
-    goals.set(name(key, "goal ID"), name(description, `choice.goals.${key}`));
+  if (model) {
+    for (const [key, goal] of model.goals) goals.set(key, goal.description);
+  } else {
+    for (
+      const [key, description] of Object.entries(
+        object(input.goals, "choice.goals"),
+      )
+    ) {
+      goals.set(name(key, "goal ID"), name(description, `choice.goals.${key}`));
+    }
   }
   const description = goals.get(goalId);
   if (description === undefined) throw new Error(`Unknown goal: ${goalId}`);
@@ -227,29 +273,42 @@ export function choose(policy: Policy, raw: unknown, goalId: string) {
     throw new Error("choice.plans must be an array");
   }
   const ids = new Set<string>();
-  const plans = input.plans.map((raw, i) =>
-    evaluatePlan(
-      policy,
-      raw,
-      ids,
-      goals,
-      goalId,
-      `choice.plans[${i}]`,
-    )
-  );
+  const plans = [];
+  for (const [i, plan] of input.plans.entries()) {
+    plans.push(
+      await evaluatePlan(
+        policy,
+        plan,
+        ids,
+        goals,
+        goalId,
+        `choice.plans[${i}]`,
+        model,
+      ),
+    );
+  }
   plans.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const eligible = plans.filter((p) => p.eligibility === "eligible");
   const cheapest = eligible.reduce(
     (min, p) => Math.min(min, p.minimum_interventions),
     Infinity,
   );
-  const unresolved = plans.some((p) =>
+  const unresolved = plans.filter((p) =>
     p.eligibility === "unknown" && p.minimum_interventions <= cheapest
   );
   let status: Status;
   let reason: string;
   const recommended: string[] = [];
-  if (unresolved) {
+  if (
+    unresolved.some((p) =>
+      p.reasons.includes("goal_solver_inconclusive") ||
+      p.reasons.includes("policy_solver_inconclusive")
+    )
+  ) {
+    status = "inconclusive";
+    reason =
+      "A solver check was inconclusive for a plan that could change the recommendation.";
+  } else if (unresolved.length) {
     status = "needs_evidence";
     reason =
       "Missing evidence could change which plans achieve the goal with the fewest interventions.";

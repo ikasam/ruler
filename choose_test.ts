@@ -37,10 +37,17 @@ Deno.test("service health: both plans reach the goal, and an agent can restart t
   assert.deepEqual([service.interventions, host.interventions], [0, 1]);
   assert.match(result.reason, /minimum of 0/);
   assert(service.reasons.includes("goal_met"));
-  assert.deepEqual(service.outcome, {
-    met: true,
-    evidence: "Scenario: restarting the service restores its health check.",
-  });
+  assert.equal(service.outcome.met, true);
+  assert.equal(host.outcome.met, true);
+  assert("checks" in service.outcome);
+  assert.equal(service.outcome.source, "state_model");
+  assert.deepEqual(service.outcome.actions, ["restart-service"]);
+  assert.equal(service.outcome.condition, "service_healthy");
+  assert.equal(service.outcome.checks.unsatisfied.status, "unsat");
+  const satisfied = service.outcome.checks.satisfied;
+  assert(satisfied.status === "sat");
+  assert.equal(satisfied.witness.initial_state.service_healthy, false);
+  assert.equal(satisfied.witness.final_state.service_healthy, true);
   assert.equal(service.steps[0].actor, "agent");
   assert.equal(service.steps[0].facts.human_operator, false);
   assert.equal(service.steps[0].verdict, "allow");
@@ -48,6 +55,21 @@ Deno.test("service health: both plans reach the goal, and an agent can restart t
   assert.deepEqual(service.steps[0].decisive_rules, [
     "service-restart-permitted",
   ]);
+});
+
+Deno.test("a zero-step modeled plan meets exactly the goals already true initially", async () => {
+  const plans = [{ id: "keep-state", steps: [] }];
+  const input = { ...scenario, plans };
+  const unmet = await chooseGoal("updated-kernel-running", input);
+  assert.equal(unmet.status, "no_eligible_plan");
+  assert.equal(unmet.plans[0].outcome.met, false);
+  const met = await chooseGoal("updated-kernel-running", {
+    ...input,
+    initial_state: { ...input.initial_state, running_updated_kernel: true },
+  });
+  assert.deepEqual(met.recommended, ["keep-state"]);
+  assert.equal(met.plans[0].interventions, 0);
+  assert.equal(met.plans[0].outcome.met, true);
 });
 
 Deno.test("updated kernel: a service restart cannot meet the goal, and rebooting the host requires a human", async () => {
@@ -58,26 +80,52 @@ Deno.test("updated kernel: a service restart cannot meet the goal, and rebooting
   const host = result.plans.find((p) => p.id === "reboot-host")!;
   assert.equal(service.eligibility, "excluded");
   assert(service.reasons.includes("goal_not_met"));
-  assert.deepEqual(service.outcome, {
-    met: false,
-    evidence:
-      "The running kernel is older than the staged update. Restarting the service keeps that kernel running.",
-  });
+  assert.equal(service.outcome.met, false);
+  assert("checks" in service.outcome);
+  assert.equal(service.outcome.checks.satisfied.status, "unsat");
+  const unmet = service.outcome.checks.unsatisfied;
+  assert(unmet.status === "sat");
+  assert.equal(unmet.witness.final_state.running_updated_kernel, false);
   assert.equal(host.eligibility, "eligible");
   assert.equal(host.interventions, 1);
   assert.match(result.reason, /minimum of 1/);
-  assert.deepEqual(host.outcome, {
-    met: true,
-    evidence:
-      "Scenario: the compatible update is staged and selected for the next boot. After a successful reboot, verify the running version against it.",
-  });
+  assert.equal(host.outcome.met, true);
+  assert("checks" in host.outcome);
+  const met = host.outcome.checks.satisfied;
+  assert(met.status === "sat");
+  assert.equal(met.witness.initial_state.running_updated_kernel, false);
+  assert.equal(met.witness.final_state.running_updated_kernel, true);
   const reboot = host.steps[0];
-  assert.equal(reboot.action, "Reboot the host.");
+  assert.equal(reboot.action, "reboot-host");
   assert.equal(reboot.actor, "human");
   assert.equal(reboot.facts.human_operator, true);
   assert.equal(reboot.verdict, "allow");
   assert.equal(reboot.approval, "not_required");
   assert.deepEqual(reboot.decisive_rules, ["human-operated-host-reboot"]);
+});
+
+Deno.test("the same reboot plan reaches the kernel goal only when the staged update is selected at boot", async () => {
+  const chooseKernel = (selected: boolean | null) =>
+    chooseGoal("updated-kernel-running", {
+      ...scenario,
+      initial_state: {
+        ...scenario.initial_state,
+        next_boot_uses_update: selected,
+      },
+    });
+  const unavailable = await chooseKernel(false);
+  assert.equal(unavailable.status, "no_eligible_plan");
+  assert(unavailable.plans.every((p) => p.outcome.met === false));
+
+  const uncertain = await chooseKernel(null);
+  assert.equal(uncertain.status, "needs_evidence");
+  assert.deepEqual(uncertain.recommended, []);
+  const pending = uncertain.plans.find((p) => p.id === "reboot-host")!;
+  assert.equal(pending.outcome.met, null);
+  assert("checks" in pending.outcome);
+  assert.equal(pending.outcome.status, "different_completions");
+  assert.equal(pending.outcome.checks.satisfied.status, "sat");
+  assert.equal(pending.outcome.checks.unsatisfied.status, "sat");
 });
 
 Deno.test("an agent cannot reboot the host even under a broad allow or with inconsistent actor evidence", async () => {
@@ -109,13 +157,22 @@ Deno.test("an agent cannot reboot the host even under a broad allow or with inco
       ...scenario,
       plans: [{ ...scenario.plans[1], steps: [inconsistent] }],
     }), /contradicts.*actor/);
+  const maskedReboot = {
+    ...reboot,
+    facts: { ...reboot.facts, host_reboot: false },
+  };
+  await assert.rejects(() =>
+    chooseGoal("updated-kernel-running", {
+      ...scenario,
+      plans: [{ ...scenario.plans[1], steps: [maskedReboot] }],
+    }), /host_reboot/);
 });
 
 Deno.test("unknown operation evidence for a potentially cheaper plan leaves the decision open", async () => {
   const service = scenario.plans[0];
   const step = {
     ...service.steps[0],
-    facts: { ...service.steps[0].facts, host_reboot: null },
+    facts: { ...service.steps[0].facts, extra_approval: null },
   };
   const result = await chooseGoal("service-healthy", {
     ...scenario,
@@ -125,7 +182,7 @@ Deno.test("unknown operation evidence for a potentially cheaper plan leaves the 
   assert.deepEqual(result.recommended, []);
   const pending = result.plans.find((p) => p.id === "restart-service")!;
   assert.equal(pending.steps[0].approval, "unknown");
-  assert.deepEqual(pending.steps[0].missing_facts, ["host_reboot"]);
+  assert.deepEqual(pending.steps[0].missing_facts, ["extra_approval"]);
 });
 
 Deno.test("an additional signoff is a separate episode from the human reboot", async () => {
@@ -159,6 +216,9 @@ Deno.test("count approval if every executable completion of an uncertain step re
   ) => ({
     ...service,
     id,
+    outcomes: {
+      "service-healthy": { met: true, evidence: "Service recovery forecast" },
+    },
     steps: [{
       ...service.steps[0],
       facts: {
@@ -194,7 +254,7 @@ Deno.test("count approval if every executable completion of an uncertain step re
     ]
   ) {
     const result = await chooseGoal("service-healthy", {
-      ...scenario,
+      goals: { "service-healthy": "The service passes its health check." },
       plans: [
         offer("known", false, sample.knownApproval),
         offer("pending", null, sample.pendingApproval),
@@ -213,22 +273,34 @@ Deno.test("count approval if every executable completion of an uncertain step re
   }
 });
 
-Deno.test("a known human-only prohibition rejects an agent reboot even when approval facts are missing", async () => {
-  const [service, host] = scenario.plans;
-  const attempted = {
-    ...host.steps[0],
-    actor: "agent",
-    facts: { service_restart: false, host_reboot: true },
+Deno.test("Z3 rules out allow and ask for an agent host reboot despite nine unobserved approval facts", async () => {
+  const flags = Array.from({ length: 9 }, (_, i) => `review-flag-${i + 1}`);
+  const rules = {
+    ...policy,
+    facts: [...policy.facts, ...flags],
+    rules: [...policy.rules, {
+      id: "additional-review",
+      effect: "confirm",
+      when: { any: flags },
+    }],
   };
-  const result = await chooseGoal("service-healthy", {
+  const host = scenario.plans[1];
+  const result = await chooseGoal("updated-kernel-running", {
     ...scenario,
-    plans: [service, { ...host, steps: [attempted] }],
-  });
-  assert.deepEqual(result.recommended, ["restart-service"]);
-  const blocked = result.plans.find((p) => p.id === "reboot-host")!.steps[0];
+    plans: [{ ...host, steps: [{ ...host.steps[0], actor: "agent" }] }],
+  }, rules);
+  assert.equal(result.status, "no_eligible_plan");
+  assert.deepEqual(result.recommended, []);
+  const blocked = result.plans[0].steps[0];
   assert.equal(blocked.verdict, "deny");
+  assert.equal(blocked.approval, "prohibited");
   assert.equal(blocked.verdict_basis, "every_completion");
-  assert.deepEqual(blocked.missing_facts, ["extra_approval"]);
+  assert.deepEqual(blocked.missing_facts, flags);
+  assert.deepEqual(blocked.solver_status, {
+    allow: "unsat",
+    ask: "unsat",
+    deny: "sat",
+  });
   assert.deepEqual(blocked.decisive_rules, ["human-only-host-reboot"]);
 });
 
@@ -237,11 +309,17 @@ Deno.test("an unrecognized maintenance operation requires confirmation", async (
   const step = {
     ...service.steps[0],
     id: "restore",
-    action: "Restore a service snapshot.",
-    facts: { ...service.steps[0].facts, service_restart: false },
+    action: "restore-snapshot",
   };
   const result = await chooseGoal("service-healthy", {
     ...scenario,
+    operations: {
+      ...scenario.operations,
+      "restore-snapshot": {
+        facts: { service_restart: false, host_reboot: false },
+        effects: { service_healthy: true },
+      },
+    },
     plans: [{ ...service, steps: [step] }],
   });
   const assessed = result.plans[0].steps[0];
@@ -250,8 +328,8 @@ Deno.test("an unrecognized maintenance operation requires confirmation", async (
   assert.deepEqual(assessed.decisive_rules, []);
 });
 
-Deno.test("a mandatory approval can be settled while its justification varies", () => {
-  const result = choose(
+Deno.test("a mandatory approval can be settled while its justification varies", async () => {
+  const result = await choose(
     parsePolicy({
       facts: ["signed"],
       fixed: {},
@@ -281,7 +359,7 @@ Deno.test("a mandatory approval can be settled while its justification varies", 
   assert.deepEqual(step.missing_facts, ["signed"]);
 });
 
-Deno.test("the bounded comparison counts only remaining referenced facts", () => {
+Deno.test("a legacy forecast uses Z3 for steps with a dozen unknown facts", async () => {
   const facts = Array.from({ length: 12 }, (_, index) => `flag-${index}`);
   const policyFor = (when: string[]) =>
     parsePolicy({
@@ -289,8 +367,8 @@ Deno.test("the bounded comparison counts only remaining referenced facts", () =>
       fixed: {},
       rules: [{ id: "display", effect: "allow", when: { all: when } }],
     });
-  const assess = (when: string[], observed: Record<string, boolean>) =>
-    choose(policyFor(when), {
+  const assess = async (when: string[], observed: Record<string, boolean>) =>
+    (await choose(policyFor(when), {
       goals: { goal: "Display a copy" },
       plans: [{
         id: "desk",
@@ -302,16 +380,16 @@ Deno.test("the bounded comparison counts only remaining referenced facts", () =>
           facts: observed,
         }],
       }],
-    }, "goal").plans[0].steps[0];
-  const allow = assess(facts.slice(0, 1), { "flag-0": true });
+    }, "goal")).plans[0].steps[0];
+  const allow = await assess(facts.slice(0, 1), { "flag-0": true });
   assert.equal(allow.verdict, "allow");
   assert.equal(allow.missing_facts.length, 11);
-  const partial = assess(
+  const partial = await assess(
     facts,
     Object.fromEntries(facts.slice(0, 5).map((f) => [f, true])),
   );
   assert.equal(partial.verdict_basis, "different_completions");
-  const limited = assess(facts, {});
-  assert.equal(limited.verdict_basis, "exhaustive_limit");
-  assert.equal(limited.possible_verdicts, null);
+  const uncertain = await assess(facts, {});
+  assert.equal(uncertain.verdict_basis, "different_completions");
+  assert.deepEqual(uncertain.possible_verdicts, ["allow", "ask"]);
 });

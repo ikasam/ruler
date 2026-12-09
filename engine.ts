@@ -86,7 +86,11 @@ export function name(raw: unknown, path: string): string {
   return raw;
 }
 
-function formula(raw: unknown, names: Set<string>, path: string): Formula {
+export function formula(
+  raw: unknown,
+  names: Set<string>,
+  path: string,
+): Formula {
   if (typeof raw === "boolean") return raw;
   if (typeof raw === "string") {
     if (!names.has(raw)) throw new Error(`${path}: unknown fact ${raw}`);
