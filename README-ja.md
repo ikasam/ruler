@@ -19,26 +19,32 @@ deno run --no-prompt --allow-read=examples cli.ts replay examples/policy.json ex
 `ruler` というコマンド名で使うには、手元のリポジトリからインストールできます。
 
 ```sh
-deno install --global --no-prompt --allow-read --name ruler ./cli.ts
+deno install --global --no-prompt --allow-read --allow-run=z3 --name ruler ./cli.ts
 ruler replay examples/policy.json examples/cases.json
 ```
 
 ## 目的に合う案を選ぶ
 
-`choose POLICY.json PLANS.json GOAL_ID` は、ファイルに記載された候補を比較し、推奨案を出力します。各手順には `query` と同じ操作ポリシーの確認・禁止ルールが適用されます。実台帳から取り込んだファイルを使う場合は、確認ルールを含む `policy.json` を指定してください。
+`choose POLICY.json PLANS.json GOAL_ID` は、同じ完了条件を満たす候補を比べ、人の介入回数が最も少ない案を推奨します。各手順の判定には `query` と同じZ3評価器を使います。`z3` をPATHに置き、DenoにZ3の起動権限を与えてください。実台帳を使う場合は、確認ルールを含む `policy.json` を指定します。
 
 ```sh
-deno run --no-prompt --allow-read=examples cli.ts choose examples/choose-policy.json examples/choose-plans.json service-healthy
-deno run --no-prompt --allow-read=examples cli.ts choose examples/choose-policy.json examples/choose-plans.json updated-kernel-running
+deno run --no-prompt --allow-read=examples --allow-run=z3 cli.ts choose examples/choose-policy.json examples/choose-plans.json service-healthy
+deno run --no-prompt --allow-read=examples --allow-run=z3 cli.ts choose examples/choose-policy.json examples/choose-plans.json updated-kernel-running
 ```
 
-Ruler の目的の一つは、依頼を完了するために必要な人間の介入を最小限にすることです。この公開例では、エージェントの稼働ホストを再起動できるのは人間です。サービスの再起動で正常応答が戻るなら、`service-healthy` には介入0回の `restart-service` を推奨します。次回の起動に使う設定が済んだカーネルを実際に稼働させる `updated-kernel-running` には、`reboot-host` を推奨します。人が再起動を行うので介入は1回です。この例では、担当者が実行するための追加承認は不要です。
+公開例の初期状態では、サービスが異常で旧カーネルが稼働しています。サービス再起動で復旧する条件がそろっていれば、エージェントは稼働カーネルを変えずに正常応答を回復できます。ホストを再起動すると、次回用に選択されたカーネルが起動し、自動起動の設定に従ってサービスも復旧します。`service-healthy` はどちらの案でも達成できるため、介入0回のサービス再起動を推奨します。`updated-kernel-running` は人がホストを再起動する案だけが達成できるため、介入は1回です。`next_boot_uses_update` を false に変えると、両案ともカーネルの完了条件を満たせなくなります。
 
-ポリシーの任意項目 `human_actor_fact` には、各手順の実行者（`actor`）から値を決める可変の事実名を指定します。これを使って、人に限った操作をエージェントが行う案を禁止できます。手順に実行者と矛盾する事実を書くと入力エラーになります。`plans` で推奨されたIDを見ると、達成見込みの根拠、実行者、実行時の承認、判定に使ったルールIDが分かります。`choose` は入力された事実と見込みを使って比較します。実際の操作・実行者・承認状態は実行側で確認します。
+候補ファイルには、次の情報を記録します。
 
-候補ファイルには、目的のIDと説明、各案が目的を達成できる見込み（`met`）と根拠（`evidence`）、実行順に並べた手順を記録します。達成見込みは呼び出し側が提示します。各手順は実行者（`actor`）、操作（`action`）、判定に使う事実（`facts`）を持ちます。人が実行する手順は1回と数え、ポリシーが `ask` を返せば別に承認1回を加えます。許可に該当するルールがない場合も承認が必要です。禁止される手順がある案や目的を達成できない案は除外し、最少回数で同率の案はすべて返します。
+- `initial_state` で真偽値の状態変数を宣言します。初期値が不明なら `null` にします。
+- `operations` で操作IDにポリシー判定用の事実（`facts`）と状態の変化（`effects`）を対応させます。変化は真偽値、状態変数、`all`・`any`・`not` を使った式で記述します。一つの操作の式はすべてその操作の直前の状態を読みます。代入のない変数は値を引き継ぎます。
+- 目的には説明（`description`）と最終状態についての完了条件（`when`）を書きます。候補は手順を実行順に持ち、各手順で操作ID（`action`）、実行者（`actor`）、追加の事実を指定します。手順の事実は操作について確定している事実と整合する必要があります。ポリシーの任意項目 `human_actor_fact` は、実行者からポリシー判定用の事実を決めます。
+- 各操作が記述どおりに完了した場合の最終状態で、目的の達成可否を調べます。結果の `outcome` には初期状態、操作列、完了条件、その条件と否定をそれぞれZ3で調べた結果が入ります。成立と不成立の両方が可能なら `met: null` です。状態と操作の効果を定めるのは入力側です。CLIは手元で比較し、実機の操作と結果の観測は呼び出し側が行います。
+- 旧形式のファイルでは、文字列の目的説明と各案の `outcomes` に記録した予測を引き続き使えます。状態モデルを使う案は、初期状態と操作から達成可否を導きます。
 
-目的の達成見込みが未登録または `met: null` なら、達成できるかは未確定です。各手順でルールが参照する事実のうち、不明なものが8個以下なら全組み合わせを調べます。判定が一致すれば、その判定と、各組み合わせで決め手になったルールIDの一覧を返します。8個を超えるときはその手順の判定を保留します。取り得る判定が `ask` と `deny` の2つなら、その手順を実行できる場合には承認が少なくとも1回必要です。未確定の案が同率最少になるか、さらに少ない回数で済む可能性があれば、`needs_evidence` を返します。回数は記載した手順と、それぞれに必要な実行時の承認を対象にします。
+各手順の出力には、与えられた事実で `allow`・`ask`・`deny` のどれが可能か、実行に承認が必要か、決め手となったルールIDが入ります。たとえば、承認に関わる別の事実が9個不明でも、エージェント自身によるホスト再起動の禁止は確定します。`ask` は承認1回として数えます。許可に該当するルールがない場合も同様です。人が実行する手順には、さらに本人の作業1回を加えます。禁止される手順がある案や目的を達成できない案は除外します。推奨案でも、実行に承認が必要な場合があります。
+
+介入が最少で同率になった案はすべて返します。証拠を補うと最少の案が変わり得る場合は `needs_evidence` を返し、ソルバーの計算で確定できなかった場合も区別して示します。比較対象は、提示された候補と手順、モデル化した達成条件です。
 
 ## 台帳に質問する
 

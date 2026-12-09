@@ -229,7 +229,11 @@ export function verdictFromSearches(
   return possible.length === 1 ? possible[0] : "ask_missing_evidence";
 }
 
-export async function symbolicDecide(policy: Policy, evidence: unknown) {
+export async function symbolicDecide(
+  policy: Policy,
+  evidence: unknown,
+  includeDecisiveRules = false,
+) {
   const known = knownFacts(policy, evidence);
   const encoding = new Encoding(policy);
   const terms = encoding.outcomes(policy);
@@ -247,11 +251,50 @@ export async function symbolicDecide(policy: Policy, evidence: unknown) {
       },
     );
   const [allow, ask, deny] = await Promise.all(completeVerdicts.map(outcome));
+  const verdict = verdictFromSearches(allow.status, ask.status, deny.status);
+  const results = { allow, ask, deny };
+  const result = { verdict, ...results } as const;
+  if (
+    !includeDecisiveRules || verdict === "inconclusive" ||
+    verdict === "ask_missing_evidence"
+  ) return result;
+
+  const settled = results[verdict];
+  if (settled.status !== "sat") {
+    throw new Error("Missing settled verdict witness");
+  }
+  const rules = new Set(settled.witness.decisive_rules);
+  let complete = true;
+  if (Object.keys(known).length < policy.facts.length) {
+    const effect = verdict === "ask" ? "confirm" : verdict;
+    // One example cannot establish the union. Each additional witness covers
+    // at least one previously unseen decisive rule. An UNSAT search closes it.
+    let unseen = policy.rules.filter((rule) => rule.effect === effect)
+      .map((rule) => rule.id).filter((id) => !rules.has(id));
+    while (unseen.length) {
+      const condition = join("or", unseen.map((id) => terms.decisive.get(id)!));
+      const found = await search(encoding, condition, known, (facts) => {
+        const witness = evaluateComplete(policy, facts);
+        if (
+          witness.verdict !== verdict ||
+          !witness.decisive_rules.some((id) => unseen.includes(id))
+        ) {
+          throw new Error("Z3 witness failed decisive rule evaluation");
+        }
+        return witness.decisive_rules;
+      });
+      if (found.status !== "sat") {
+        complete = found.status === "unsat";
+        break;
+      }
+      for (const id of found.witness) rules.add(id);
+      unseen = unseen.filter((id) => !rules.has(id));
+    }
+  }
   return {
-    verdict: verdictFromSearches(allow.status, ask.status, deny.status),
-    allow,
-    ask,
-    deny,
+    ...result,
+    decisive_rules: [...rules].sort(),
+    decisive_rules_complete: complete,
   };
 }
 

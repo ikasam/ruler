@@ -1,58 +1,52 @@
 {
+  "initial_state": {
+    "service_healthy": false,
+    "service_recovers_on_restart": true,
+    "service_starts_on_boot": true,
+    "next_boot_uses_update": true,
+    "running_updated_kernel": false
+  },
+  "operations": {
+    "restart-service": {
+      "facts": { "service_restart": true, "host_reboot": false },
+      "effects": { "service_healthy": "service_recovers_on_restart" }
+    },
+    "reboot-host": {
+      "facts": { "service_restart": false, "host_reboot": true },
+      "effects": {
+        "service_healthy": "service_starts_on_boot",
+        "running_updated_kernel": "next_boot_uses_update"
+      }
+    }
+  },
   "goals": {
-    "service-healthy": "The service passes its health check.",
-    "updated-kernel-running": "The running kernel matches the staged update."
+    "service-healthy": {
+      "description": "The service passes its health check.",
+      "when": "service_healthy"
+    },
+    "updated-kernel-running": {
+      "description": "The running kernel matches the staged update.",
+      "when": "running_updated_kernel"
+    }
   },
   "plans": [
     {
       "id": "restart-service",
-      "outcomes": {
-        "service-healthy": {
-          "met": true,
-          "evidence": "Scenario: restarting the service restores its health check."
-        },
-        "updated-kernel-running": {
-          "met": false,
-          "evidence": "The running kernel is older than the staged update. Restarting the service keeps that kernel running."
-        }
-      },
-      "steps": [
-        {
-          "id": "service-restart",
-          "action": "Restart the service.",
-          "actor": "agent",
-          "facts": {
-            "service_restart": true,
-            "host_reboot": false,
-            "extra_approval": false
-          }
-        }
-      ]
+      "steps": [{
+        "id": "service-restart",
+        "action": "restart-service",
+        "actor": "agent",
+        "facts": { "extra_approval": false }
+      }]
     },
     {
       "id": "reboot-host",
-      "outcomes": {
-        "service-healthy": {
-          "met": true,
-          "evidence": "Scenario: the service starts on boot and passes its health check."
-        },
-        "updated-kernel-running": {
-          "met": true,
-          "evidence": "Scenario: the compatible update is staged and selected for the next boot. After a successful reboot, verify the running version against it."
-        }
-      },
-      "steps": [
-        {
-          "id": "host-restart",
-          "action": "Reboot the host.",
-          "actor": "human",
-          "facts": {
-            "service_restart": false,
-            "host_reboot": true,
-            "extra_approval": false
-          }
-        }
-      ]
+      "steps": [{
+        "id": "host-restart",
+        "action": "reboot-host",
+        "actor": "human",
+        "facts": { "extra_approval": false }
+      }]
     }
   ]
 }

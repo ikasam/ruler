@@ -19,26 +19,32 @@ The sample catalog allows an editor to publish spelling corrections after the ca
 To use the command name `ruler`, install it from the checkout.
 
 ```sh
-deno install --global --no-prompt --allow-read --name ruler ./cli.ts
+deno install --global --no-prompt --allow-read --allow-run=z3 --name ruler ./cli.ts
 ruler replay examples/policy.json examples/cases.json
 ```
 
 ## Choose a plan for a goal
 
-`choose POLICY.json PLANS.json GOAL_ID` compares the plans on file and prints a recommendation. It reads the same operation policy used by `query`, including any confirmation or prohibition rules. With an imported ledger, use its guarded `policy.json`.
+`choose POLICY.json PLANS.json GOAL_ID` compares plans that meet the same goal and recommends those with the fewest human interventions. It uses the same Z3 operation evaluator as `query`. Put the `z3` executable on your PATH and grant Deno permission to launch it. With an imported ledger, supply its guarded `policy.json`.
 
 ```sh
-deno run --no-prompt --allow-read=examples cli.ts choose examples/choose-policy.json examples/choose-plans.json service-healthy
-deno run --no-prompt --allow-read=examples cli.ts choose examples/choose-policy.json examples/choose-plans.json updated-kernel-running
+deno run --no-prompt --allow-read=examples --allow-run=z3 cli.ts choose examples/choose-policy.json examples/choose-plans.json service-healthy
+deno run --no-prompt --allow-read=examples --allow-run=z3 cli.ts choose examples/choose-policy.json examples/choose-plans.json updated-kernel-running
 ```
 
-One objective of Ruler is to minimize the human interventions needed to achieve the requested outcome. In this public operating example, only a human can reboot the machine that runs the agent. If restarting the service will restore a healthy response, `restart-service` achieves `service-healthy` with zero interventions. If the host must run an already staged kernel selected for its next boot, only `reboot-host` achieves `updated-kernel-running`. It takes one human operation. In the example, the policy permits that operator to reboot without a separate approval.
+The example begins with an unhealthy service and an old kernel running. Restarting the service restores its health under the stated recovery condition, leaving the running kernel unchanged. Rebooting the host starts the selected kernel and restores the service if it starts on boot. Both plans meet `service-healthy`, so the agent's service restart wins with zero interventions. Only the human-operated reboot meets `updated-kernel-running`, at one intervention. Changing `next_boot_uses_update` to false makes both plans miss the kernel goal.
 
-The policy's optional `human_actor_fact` names a varying fact that `choose` derives from each step's `actor`. This lets the policy prohibit an agent from performing a human-only operation. A conflicting fact in the plan is an input error. Look up the recommended IDs in `plans` for the outcome evidence, actor, execution approval and decisive rule IDs. `choose` reads the supplied facts and forecasts. A live executor must establish the actual operation, actor and current approvals before acting.
+The modeled plans file contains:
 
-The plans file declares named goals, a forecast for each plan's outcome (`met` and its supporting `evidence`), and ordered steps with an `actor`, `action` and policy `facts`. The caller supplies these forecasts. A human-performed step counts as one intervention. A policy verdict of `ask` adds one separate approval for that step, including when no permission matches. A `deny` anywhere in the plan or a known unmet goal excludes the plan. The result lists every minimum-cost plan when several tie.
+- `initial_state` declares Boolean state variables. Use `null` for an unknown starting value.
+- `operations` maps action IDs to policy `facts` and state `effects`. Each effect assigns a Boolean formula built from literals, state variables, `all`, `any` and `not`. Effects in one operation read the same pre-step state. Variables without an assignment retain their value.
+- A goal has a `description` and a `when` formula over the final state. A plan lists its steps in order. Each step names the modeled `action`, its `actor` and any additional policy evidence. Its observations must agree with the operation's known facts. The policy's optional `human_actor_fact` derives a policy fact from the step actor.
+- The final goal is evaluated assuming the listed operations complete with their modeled effects. A plan's `outcome` records the initial state, actions, goal condition and Z3 checks for the goal and its negation. If both are possible, the result is `met: null`. The caller supplies the state and action semantics. The CLI runs the comparison locally and leaves execution and observation of the real system to the caller.
+- Older files with string goal descriptions and per-plan `outcomes` still use the supplied forecasts. A modeled plan derives its outcome from the state and operations.
 
-A missing outcome or `met: null` leaves goal attainment unknown. For partial step evidence, `choose` checks every combination of up to eight missing facts referenced by policy rules. If all combinations agree, it reports their common verdict and the union of their decisive rule IDs. Above that limit the step stays unresolved. If the only possible verdicts are `ask` and `deny`, proceeding with that step would require at least one approval. If an unresolved plan could beat or tie the best established plan, the command returns `needs_evidence`. Reported costs cover the submitted steps and their execution approvals.
+Every step reports which of `allow`, `ask` and `deny` are possible given the evidence, its execution approval and the decisive rule IDs. For example, an agent attempting a host reboot is prohibited even if nine other facts affecting approval are unknown. An `ask` costs one approval, including when no permission matches. A human-performed step adds one manual intervention. A prohibited step or a known unmet goal excludes a plan. A recommendation can still require approval at execution.
+
+The output lists all plans tied for the minimum. If resolving missing evidence could change the winners, it returns `needs_evidence`. An inconclusive solver search is reported separately. The reported optimum covers the submitted plans, their listed steps and the modeled outcomes.
 
 ## Ask a question about a rulebook
 
